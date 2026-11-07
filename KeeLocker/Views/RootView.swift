@@ -32,7 +32,10 @@ struct RootView: View {
         }
         .frame(minWidth: 980, minHeight: 680)
         .tint(KeeTheme.accent)
-        .onAppear { store.setAutomaticIconDownloads(automaticallyDownloadWebsiteIcons) }
+        .onAppear {
+            store.setAutomaticIconDownloads(automaticallyDownloadWebsiteIcons)
+            BrowserIntegration.shared.register(store)
+        }
         .onChange(of: automaticallyDownloadWebsiteIcons) { _, enabled in
             store.setAutomaticIconDownloads(enabled)
         }

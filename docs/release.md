@@ -75,6 +75,14 @@ The feed uses version-tagged URLs and embeds the draft's notes. No Apple
 signing certificate is needed. Configure the existing production key as Actions
 secret `SPARKLE_PRIVATE_KEY` first, following [updates](updates.md).
 
+The app also bundles `Contents/Helpers/keelocker-browser-host` and
+`Resources/browser-identity.json`. The protocol library links statically; the
+helper has no third-party Swift dependencies. Alongside Sparkle's reviewed binaries,
+packaging allows this known executable, checks its architecture, deployment target and system-library
+dependencies independently, then signs it before signing the outer app. Browser
+extensions are separate artifacts with their own store/signing process; follow
+the [browser integration contract](browser-integration.md) before publishing them.
+
 The workflow obtains the release label from the tag and the numeric build
 number from the Xcode project. It uses the workflow's repository token for the
 asset upload and final publication. It does not create release drafts or replace

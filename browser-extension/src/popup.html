@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>KeeLocker</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header><span class="mark" aria-hidden="true">K</span><strong>KeeLocker</strong><span class="local">ON THIS MAC</span></header>
+  <main>
+    <p class="eyebrow" id="eyebrow">BROWSER INTEGRATION</p>
+    <h1 id="heading">Your vault, within reach.</h1>
+    <p id="status" role="status" aria-live="polite">Connecting to KeeLocker…</p>
+    <div id="pairing" hidden><span>Connection code</span><strong id="code"></strong><p>Check this code in KeeLocker before approving.</p></div>
+    <div id="matches" aria-label="Matching logins"></div>
+    <button id="primary" hidden>Connect to KeeLocker</button>
+  </main>
+  <footer><span id="footer">Passwords stay in your vault.</span><button id="disconnect" hidden>Disconnect</button></footer>
+  <script src="popup.js"></script>
+</body>
+</html>

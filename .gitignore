@@ -6,6 +6,9 @@ xcuserdata/
 DerivedData/
 build/
 target/
+browser-extension/dist/
+packages/browser-bridge/.build/
+packages/browser-bridge/.swiftpm/
 *.xccheckout
 
 # macOS metadata

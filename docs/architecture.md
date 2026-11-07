@@ -29,6 +29,24 @@ Updates are a process-level service in `KeeLocker/Updates`, separate from vault
 state. Sparkle owns download verification and app replacement; restart uses the
 existing application termination guards. See [updates](updates.md).
 
+## Browser integration boundary
+
+The browser extension and macOS app share this repository and release independently.
+`browser-extension` owns the Chrome/Firefox UI, document detection and filling;
+`packages/browser-bridge` owns the versioned Swift message contract and stdio
+native host; `KeeLocker/Browser` owns local IPC, browser registration and user
+authorization. The native host forwards bounded messages and never opens a KDBX
+or obtains a vault key. The protocol library links statically into the app.
+
+The app routes a confirmed browser connection to one existing `VaultStore`, chosen
+in the native connection dialog. `RootView` continues to own its window's store;
+there is no second repository/session opened for the browser and no implicit
+switch to the frontmost window. Reads fetch complete entries through the store's
+repository and recheck session, revision, website and busy/draft/dirty guards.
+The browser path is read-only. The [browser contract](browser-integration.md)
+defines exact origin matching, one-time selections, session-only pairing and the
+separate distribution steps.
+
 ## Snapshots and selected entry details
 
 Rust list snapshots omit secrets. The adapter marks their entries `isRedacted`; the selected entry and history are fetched separately with full fields. Never construct a replacement edit from a list row: an empty redacted password is not an instruction to erase the real password. `updateItem`, `saveItem` and the adapter reject redacted replacement edits.
