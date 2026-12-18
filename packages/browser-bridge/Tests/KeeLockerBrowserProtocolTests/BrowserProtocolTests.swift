@@ -4,6 +4,11 @@ import XCTest
 @testable import KeeLockerBrowserProtocol
 
 final class BrowserProtocolTests: XCTestCase {
+    func testEmptyFieldsDoNotOfferClipboardActions() {
+        XCTAssertFalse(BrowserEntryField(id: "username", name: "Username", value: "").canCopy)
+        XCTAssertTrue(BrowserEntryField(id: "password", name: "Password", value: " ", isSensitive: true).canCopy)
+    }
+
     func testOriginsMatchExactSchemeHostAndPort() {
         XCTAssertEqual(BrowserOrigin.canonical("https://EXAMPLE.com:443/login?q=private"), "https://example.com")
         XCTAssertEqual(BrowserOrigin.canonical("https://example.com:8443/a"), "https://example.com:8443")
@@ -40,6 +45,17 @@ final class BrowserProtocolTests: XCTestCase {
         close(descriptors[1])
         XCTAssertEqual(try BrowserTransport.readFrame(descriptors[0]), data)
         XCTAssertNil(try BrowserTransport.readFrame(descriptors[0]))
+    }
+
+    func testUsernameOnlyCommandDecodesWithoutChangingCredentialCommand() throws {
+        let request = BrowserRequest(command: .credential, token: String(repeating: "a", count: 64),
+                                     origin: "https://example.com", selection: UUID())
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any])
+        object["command"] = "username"
+        let decoded = try JSONDecoder().decode(BrowserRequest.self, from: JSONSerialization.data(withJSONObject: object))
+        XCTAssertEqual(decoded.command.rawValue, "username")
+        XCTAssertEqual(decoded.selection, request.selection)
+        XCTAssertTrue(decoded.isValid)
     }
 
     func testFramingRejectsOversizedAndTruncatedInput() throws {

@@ -31,7 +31,7 @@ jobs:
       - name: Build Chrome and Firefox extensions
         run: node browser-extension/build.mjs
       - name: Browser routing and navigation guards
-        run: node --test browser-extension/tests/background.test.mjs
+        run: node --test browser-extension/tests/background.test.mjs browser-extension/tests/connect.test.mjs
 
   rust:
     name: Rust (${{ matrix.channel }})

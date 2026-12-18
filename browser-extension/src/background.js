@@ -2,6 +2,18 @@
 const api = globalThis.browser ?? globalThis.chrome;
 const documents = new Map();
 let inFlight = false;
+let connectionWindowID;
+const formReasons = ["noPasswordField", "multiplePasswordFields", "newPasswordForm", "crossOriginForm"];
+
+async function inspectTab(tabId) {
+  try { return await api.tabs.sendMessage(tabId, { kind: "inspect" }, { frameId: 0 }); }
+  catch { return null; }
+}
+
+async function isSelectedTab(selected) {
+  const [active] = await api.tabs.query({ active: true, currentWindow: true });
+  return active?.id === selected.tabId && active.url === selected.url;
+}
 
 if (api.storage.local.setAccessLevel) {
   api.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" }).catch(() => {});
@@ -54,21 +66,55 @@ async function native(command, extra = {}) {
   return response;
 }
 
-async function context() {
+async function siteContext() {
   const [tab] = await api.tabs.query({ active: true, currentWindow: true });
   const origin = allowedOrigin(tab?.url);
-  if (!tab?.id || !origin) return null;
-  await api.scripting.executeScript({ target: { tabId: tab.id, frameIds: [0] }, files: ["content.js"] });
-  const document = await api.tabs.sendMessage(tab.id, { kind: "inspect" }, { frameId: 0 });
-  if (document?.origin !== origin || typeof document.document !== "string" || !document.canFill) return null;
-  return { tabId: tab.id, url: tab.url, origin, document: document.document };
+  if (!tab?.id || !origin) return { result: "unsupportedPage" };
+  return { result: "ok", tabId: tab.id, url: tab.url, origin };
+}
+
+async function context(site) {
+  const current = site ?? await siteContext();
+  if (current.result !== "ok") return current;
+  const { tabId, origin } = current;
+  try {
+    await api.scripting.executeScript({ target: { tabId, frameIds: [0] }, files: ["content.js"] });
+  } catch { return { result: "pageAccessDenied" }; }
+  const inspection = await inspectTab(tabId);
+  if (inspection?.origin !== origin || typeof inspection.document !== "string") return { result: "pageInspectionFailed" };
+  if (!inspection.canFill) {
+    return { result: formReasons.includes(inspection.reason) ? inspection.reason : "pageInspectionFailed" };
+  }
+  if (!["username", "password"].includes(inspection.mode)) return { result: "pageInspectionFailed" };
+  return { ...current, document: inspection.document, mode: inspection.mode };
 }
 
 async function handle(message) {
+  if (message.kind === "connect") {
+    if (connectionWindowID !== undefined) {
+      try {
+        await api.windows.update(connectionWindowID, { focused: true });
+        return { result: "ok" };
+      } catch { connectionWindowID = undefined; }
+    }
+    const created = await api.windows.create({ url: api.runtime.getURL("connect.html"),
+      type: "popup", width: 480, height: 600 });
+    connectionWindowID = created.id;
+    return { result: "ok" };
+  }
   if (message.kind === "pairingCode") return { result: "ok", code: (await token()).slice(0, 8).toUpperCase() };
   if (message.kind === "pair") return native("pair");
   if (message.kind === "status") {
+    if (message.selection !== undefined) {
+      const selected = documents.get(message.selection);
+      if (!selected || selected.expires <= Date.now()) return { result: "selectionExpired" };
+      if (!await isSelectedTab(selected)) return { result: "pageChanged" };
+      const response = await native("status", { selection: selected.nativeSelection, origin: selected.origin });
+      if (response.result !== "ok") documents.delete(message.selection);
+      return { result: response.result === "stale" ? "vaultSelectionChanged" : response.result };
+    }
     const response = await native("status");
+    if (response.result !== "ok") documents.clear();
     return { result: response.result };
   }
   if (message.kind === "disconnect") {
@@ -80,35 +126,85 @@ async function handle(message) {
   if (message.kind === "find") {
     documents.clear();
     let current;
-    try { current = await context(); } catch { return { result: "unsupportedPage" }; }
-    if (!current) return { result: "unsupportedPage" };
+    try { current = await siteContext(); } catch { return { result: "pageInspectionFailed" }; }
+    if (current.result !== "ok") return { result: current.result };
     const response = await native("find", { origin: current.origin });
     if (response.result !== "ok") return { result: response.result };
+    const inspection = await context(current);
+    if (!await isSelectedTab(current)) return { result: "pageChanged" };
     const matches = Array.isArray(response.matches) ? response.matches.slice(0, 100) : [];
-    for (const match of matches) documents.set(match.selection, { ...current, expires: Date.now() + 30_000 });
-    return { result: "ok", origin: current.origin, matches };
+    const canFill = inspection.result === "ok";
+    for (const match of matches) documents.set(match.selection, { ...current,
+      document: inspection.document, mode: inspection.mode, canFill,
+      canViewDetails: response.canViewDetails === true,
+      fillReason: canFill ? undefined : inspection.result,
+      nativeSelection: match.selection, expires: Date.now() + 30_000 });
+    return { result: "ok", origin: current.origin, matches, canFill, canViewDetails: response.canViewDetails === true,
+      fillReason: canFill ? undefined : inspection.result, mode: inspection.mode };
+  }
+  if (["details", "field", "copyField"].includes(message.kind)) {
+    const selected = documents.get(message.selection);
+    if (!selected || selected.expires <= Date.now()) return { result: "selectionExpired" };
+    if (!selected.canViewDetails) return { result: "invalidRequest" };
+    if (!await isSelectedTab(selected)) { documents.delete(message.selection); return { result: "pageChanged" }; }
+    const response = await native(message.kind, { origin: selected.origin, selection: selected.nativeSelection,
+      ...(message.kind !== "details" ? { field: message.field } : {}) });
+    try {
+      if (response.result !== "ok") {
+        documents.delete(message.selection);
+        return { result: response.result === "stale" ? "vaultSelectionChanged" : response.result };
+      }
+      if (!await isSelectedTab(selected)) { documents.delete(message.selection); return { result: "pageChanged" }; }
+      if (selected.expires <= Date.now()) { documents.delete(message.selection); return { result: "selectionExpired" }; }
+      if (typeof response.selection !== "string") { documents.delete(message.selection); return { result: "invalidRequest" }; }
+      selected.nativeSelection = response.selection;
+      if (message.kind === "details") {
+        if (typeof response.entry?.title !== "string" || !Array.isArray(response.entry.fields)) return { result: "invalidRequest" };
+        return { result: "ok", entry: response.entry, canFill: selected.canFill, fillReason: selected.fillReason, expires: selected.expires };
+      }
+      if (message.kind === "field") {
+        if (typeof response.value !== "string") return { result: "invalidRequest" };
+        return { result: "ok", value: response.value, expiresAt: response.expiresAt };
+      }
+      return { result: "copied" };
+    } finally {
+      response.entry = null;
+      response.value = null;
+    }
   }
   if (message.kind === "fill") {
     const selected = documents.get(message.selection);
     documents.delete(message.selection);
-    if (!selected || selected.expires < Date.now()) return { result: "stale" };
-    const [active] = await api.tabs.query({ active: true, currentWindow: true });
-    const tab = await api.tabs.get(selected.tabId);
-    if (active?.id !== selected.tabId || tab.url !== selected.url) return { result: "stale" };
-    const before = await api.tabs.sendMessage(tab.id, { kind: "inspect" }, { frameId: 0 });
-    if (before?.document !== selected.document || before.origin !== selected.origin || !before.canFill) return { result: "stale" };
-    const response = await native("credential", { origin: selected.origin, selection: message.selection });
+    if (!selected || selected.expires <= Date.now()) return { result: "selectionExpired" };
+    if (!selected.canFill) return { result: selected.fillReason ?? "noPasswordField" };
+    if (!await isSelectedTab(selected)) return { result: "pageChanged" };
+    const before = await inspectTab(selected.tabId);
+    if (!before) return { result: "pageInspectionFailed" };
+    if (before.document !== selected.document || before.origin !== selected.origin) return { result: "pageChanged" };
+    if (!before.canFill && formReasons.includes(before.reason)) return { result: before.reason };
+    if (!before.canFill || before.mode !== selected.mode) return { result: "pageChanged" };
+    const response = await native(selected.mode === "username" ? "username" : "credential", { origin: selected.origin, selection: selected.nativeSelection });
+    if (response.result === "stale") return { result: "vaultSelectionChanged" };
     if (response.result !== "ok") return { result: response.result };
     try {
-      const [nowActive] = await api.tabs.query({ active: true, currentWindow: true });
-      const now = await api.tabs.get(selected.tabId);
-      if (nowActive?.id !== selected.tabId || now.url !== selected.url) return { result: "stale" };
-      const result = await api.tabs.sendMessage(selected.tabId, { kind: "fill", origin: selected.origin,
-        document: selected.document, credential: response.credential }, { frameId: 0 });
-      return { result: result?.filled ? "filled" : "stale" };
+      const credential = selected.mode === "username" ? { username: response.username } : response.credential;
+      if (typeof credential?.username !== "string" ||
+          (selected.mode === "password" && typeof credential.password !== "string")) return { result: "invalidRequest" };
+      if (selected.mode === "username" && !credential.username) return { result: "missingUsername" };
+      if (selected.mode === "password" && !credential.password) return { result: "missingPassword" };
+      if (!await isSelectedTab(selected)) return { result: "pageChanged" };
+      let result;
+      try {
+        result = await api.tabs.sendMessage(selected.tabId, { kind: "fill", origin: selected.origin,
+          document: selected.document, url: selected.url, mode: selected.mode, credential }, { frameId: 0 });
+      } catch { return { result: "pageInspectionFailed" }; }
+      if (result?.filled) return { result: "filled", mode: selected.mode };
+      const fillReasons = [...formReasons, "pageChanged", "fieldsNotFilled", "invalidRequest"];
+      return { result: fillReasons.includes(result?.reason) ? result.reason : "pageInspectionFailed" };
     } finally {
       // The popup only receives the outcome, never a credential object.
       response.credential = null;
+      response.username = null;
       documents.clear();
     }
   }
@@ -118,8 +214,10 @@ async function handle(message) {
 api.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const ownPage = ["popup.html", "connect.html"].some(page => sender.url === api.runtime.getURL(page));
   if (sender.id !== api.runtime.id || !ownPage) return false;
+  if (sender.url === api.runtime.getURL("connect.html") &&
+      (!["status", "pairingCode", "pair"].includes(message.kind) || message.selection !== undefined)) return false;
   if (inFlight) { sendResponse({ result: "busy" }); return false; }
   inFlight = true;
-  handle(message).then(sendResponse, () => sendResponse({ result: "stale" })).finally(() => { inFlight = false; });
+  handle(message).then(sendResponse, () => sendResponse({ result: "unexpectedFailure" })).finally(() => { inFlight = false; });
   return true;
 });

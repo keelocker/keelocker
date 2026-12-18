@@ -6,8 +6,8 @@ import KeeLockerBrowserProtocol
 final class BrowserIntegrationTests: XCTestCase {
     private let token = String(repeating: "a", count: 64)
 
-    private func request(_ command: BrowserCommand, origin: String? = nil, selection: UUID? = nil) -> BrowserRequest {
-        var value = BrowserRequest(command: command, token: token, origin: origin, selection: selection)
+    private func request(_ command: BrowserCommand, origin: String? = nil, selection: UUID? = nil, field: String? = nil) -> BrowserRequest {
+        var value = BrowserRequest(command: command, token: token, origin: origin, selection: selection, field: field)
         value.browser = "Chrome"
         return value
     }
@@ -87,6 +87,26 @@ final class BrowserIntegrationTests: XCTestCase {
         XCTAssertEqual(revoked.result, .unpaired)
     }
 
+    func testUsernameStepReadsCompleteValueWithoutIssuingPasswordAndConsumesGrant() async throws {
+        var item = entry()
+        item.username = String(repeating: "synthetic-user-", count: 10)
+        let store = VaultStore(items: [item])
+        let connectedIntegration = await connected(store)
+        let found = await connectedIntegration.handle(request(.find, origin: "https://example.com"))
+        XCTAssertNotEqual(found.matches?.first?.username, item.username)
+        let selection = try XCTUnwrap(found.matches?.first?.selection)
+        let response = await connectedIntegration.handle(request(.username, origin: "https://example.com", selection: selection))
+        XCTAssertEqual(response.result, .ok)
+        XCTAssertEqual(response.username, item.username)
+        XCTAssertNil(response.credential)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(response)) as? [String: Any])
+        XCTAssertEqual(json["username"] as? String, item.username)
+        XCTAssertNil(json["credential"])
+        XCTAssertNil(json["password"])
+        let replay = await connectedIntegration.handle(request(.credential, origin: "https://example.com", selection: selection))
+        XCTAssertEqual(replay.result, .stale)
+    }
+
     func testLockDraftSwitchAndRevisionInvalidateGrants() async throws {
         let store = VaultStore(items: [entry()])
         let integration = await connected(store)
@@ -108,6 +128,138 @@ final class BrowserIntegrationTests: XCTestCase {
         XCTAssertEqual(switched.result, .unpaired)
     }
 
+    func testDetailsProtectSecretsRotateSelectionsAndCopyThroughTheApp() async throws {
+        var item = entry()
+        item.customFields = [CustomField(name: "Account", value: "synthetic-account"),
+                             CustomField(name: "PIN", value: "synthetic-pin", isSensitive: true),
+                             CustomField(name: "otp", value: "synthetic-seed", isSensitive: true)]
+        item.oneTimePassword = OneTimePassword(code: "123456", period: 300)
+        item.tags = ["synthetic-tag"]
+        item.attachments = [AttachmentMetadata(name: "synthetic.txt", size: 12)]
+        let store = VaultStore(items: [item])
+        var copied: String?
+        let integration = BrowserIntegration(approval: { _, _, _ in store }, start: { _ in nil }, copy: { copied = $0; return true })
+        integration.register(store)
+        integration.setEnabled(true)
+        await integration.waitForStartup()
+        _ = await integration.handle(request(.pair))
+        let found = await integration.handle(request(.find, origin: "https://example.com"))
+        let selection = try XCTUnwrap(found.matches?.first?.selection)
+        let details = await integration.handle(request(.details, origin: "https://example.com", selection: selection))
+        XCTAssertEqual(details.result, .ok)
+        let fields = try XCTUnwrap(details.entry?.fields)
+        XCTAssertEqual(fields.first { $0.id == "notes" }?.value, item.notes)
+        XCTAssertEqual(fields.first { $0.id == "custom-0" }?.value, "synthetic-account")
+        XCTAssertNil(fields.first { $0.id == "custom-1" }?.value)
+        XCTAssertNil(fields.first { $0.id == "password" }?.value)
+        XCTAssertFalse(fields.contains { $0.name == "otp" })
+        XCTAssertNil(fields.first { $0.id == "otp" }?.value)
+        XCTAssertNotNil(fields.first { $0.id == "otp" }?.expiresAt)
+        let json = String(decoding: try JSONEncoder().encode(details), as: UTF8.self)
+        XCTAssertFalse(json.contains("synthetic-password"))
+        XCTAssertFalse(json.contains("synthetic-pin"))
+        XCTAssertFalse(json.contains("synthetic-seed"))
+        let replay = await integration.handle(request(.credential, origin: "https://example.com", selection: selection))
+        XCTAssertEqual(replay.result, .stale)
+        let read = await integration.handle(request(.field, origin: "https://example.com",
+            selection: try XCTUnwrap(details.selection), field: "custom-1"))
+        XCTAssertEqual(read.value, "synthetic-pin")
+        XCTAssertNil(read.credential)
+        let copy = await integration.handle(request(.copyField, origin: "https://example.com",
+            selection: try XCTUnwrap(read.selection), field: "password"))
+        XCTAssertEqual(copy.result, .ok)
+        XCTAssertEqual(copied, "synthetic-password")
+        XCTAssertNil(copy.value)
+        XCTAssertNil(copy.entry)
+        let password = await integration.handle(request(.credential, origin: "https://example.com", selection: try XCTUnwrap(copy.selection)))
+        XCTAssertEqual(password.credential?.password, item.password)
+    }
+
+    func testStandardProtectionAndOTPConfigurationStayOutOfBrowserMetadata() async throws {
+        var item = entry()
+        item.protectedStandardFields = [.title, .username, .notes]
+        item.customFields = [
+            CustomField(name: "TimeOtp-Secret-Base32", value: "synthetic-seed"),
+            CustomField(name: "Other", value: "otpauth://totp/synthetic-seed")
+        ]
+        var hidden = entry()
+        hidden.protectedStandardFields = [.website]
+        let store = VaultStore(items: [item, hidden])
+        let integration = await connected(store)
+        let origin = "https://example.com"
+        let found = await integration.handle(request(.find, origin: origin))
+        XCTAssertEqual(found.matches?.count, 1)
+        XCTAssertEqual(found.matches?.first?.username, "")
+        let card = await integration.handle(request(.details, origin: origin, selection: found.matches?.first?.selection))
+        let fields = try XCTUnwrap(card.entry?.fields)
+        for id in ["title", "username", "notes"] {
+            let field = try XCTUnwrap(fields.first { $0.id == id })
+            XCTAssertTrue(field.isSensitive)
+            XCTAssertNil(field.value)
+        }
+        let json = String(decoding: try JSONEncoder().encode([found, card]), as: UTF8.self)
+        for secret in [item.title, item.username, item.notes, "synthetic-seed"] {
+            XCTAssertFalse(json.contains(secret))
+        }
+        let notes = await integration.handle(request(.field, origin: origin, selection: card.selection, field: "notes"))
+        XCTAssertEqual(notes.value, item.notes)
+    }
+
+    func testCardStatusChecksRotatedSelectionWithoutConsumingIt() async throws {
+        let store = VaultStore(items: [entry()])
+        let integration = await connected(store)
+        let origin = "https://example.com"
+        let found = await integration.handle(request(.find, origin: origin))
+        let first = try XCTUnwrap(found.matches?.first?.selection)
+        let card = await integration.handle(request(.details, origin: origin, selection: first))
+        let status = request(.status, origin: origin, selection: try XCTUnwrap(card.selection))
+        let expired = await integration.handle(request(.status, origin: origin, selection: first))
+        XCTAssertEqual(expired.result, .stale)
+        for _ in 0..<2 {
+            let valid = await integration.handle(status)
+            XCTAssertEqual(valid.result, .ok)
+        }
+        store.lock()
+        store.unlock()
+        await store.waitForUnlock()
+        let stale = await integration.handle(status)
+        XCTAssertEqual(stale.result, .stale)
+    }
+
+    func testDetailFieldAccessRejectsAnotherOriginAndLockedSession() async throws {
+        let store = VaultStore(items: [entry()])
+        let integration = await connected(store)
+        let found = await integration.handle(request(.find, origin: "https://example.com"))
+        let selection = try XCTUnwrap(found.matches?.first?.selection)
+        let wrong = await integration.handle(request(.field, origin: "https://evil.example", selection: selection, field: "password"))
+        XCTAssertEqual(wrong.result, .stale)
+        XCTAssertNil(wrong.value)
+        let again = await integration.handle(request(.find, origin: "https://example.com"))
+        store.lock()
+        let locked = await integration.handle(request(.details, origin: "https://example.com", selection: try XCTUnwrap(again.matches?.first?.selection)))
+        XCTAssertEqual(locked.result, .locked)
+        XCTAssertNil(locked.entry)
+    }
+
+    func testPairingRequiresAnUnlockedVaultThroughoutApproval() async {
+        let store = VaultStore(items: [entry()])
+        var approvals = 0
+        let integration = BrowserIntegration(approval: { _, _, _ in
+            approvals += 1
+            store.lock()
+            return store
+        }, start: { _ in nil })
+        integration.register(store)
+        integration.setEnabled(true)
+        await integration.waitForStartup()
+        let changed = await integration.handle(request(.pair))
+        XCTAssertEqual(changed.result, .denied)
+        let locked = await integration.handle(request(.pair))
+        XCTAssertEqual(locked.result, .locked)
+        XCTAssertEqual(approvals, 1)
+        XCTAssertEqual(integration.connectedBrowsers, 0)
+    }
+
     func testPairingBindsChosenWindowAndRejectsOtherOrigin() async throws {
         let first = VaultStore(items: [entry()])
         let chosen = VaultStore(items: [entry(website: "https://chosen.example")])
@@ -127,7 +279,9 @@ final class BrowserIntegrationTests: XCTestCase {
     }
 
     func testLateCredentialIsDiscardedAfterLockOrRevocation() async throws {
-        for revoke in [false, true] {
+        for (command, revoke) in [(BrowserCommand.credential, false), (.credential, true),
+                                  (.username, false), (.username, true), (.details, false), (.details, true),
+                                  (.field, false), (.field, true), (.copyField, false), (.copyField, true)] {
             let repository = DelayedBrowserRepository(item: entry())
             let store = VaultStore()
             store.use(repository)
@@ -137,7 +291,7 @@ final class BrowserIntegrationTests: XCTestCase {
             let found = await integration.handle(request(.find, origin: "https://example.com"))
             let selection = try XCTUnwrap(found.matches?.first?.selection)
             repository.delays = true
-            let pending = Task { await integration.handle(request(.credential, origin: "https://example.com", selection: selection)) }
+            let pending = Task { await integration.handle(request(command, origin: "https://example.com", selection: selection, field: "password")) }
             for _ in 0..<100 where repository.continuation == nil { await Task.yield() }
             let continuation = try XCTUnwrap(repository.continuation)
             if revoke { integration.revokeConnections() } else { store.lock() }
@@ -145,6 +299,47 @@ final class BrowserIntegrationTests: XCTestCase {
             let response = await pending.value
             XCTAssertEqual(response.result, .stale)
             XCTAssertNil(response.credential)
+            XCTAssertNil(response.username)
+            XCTAssertNil(response.entry)
+            XCTAssertNil(response.value)
+        }
+    }
+
+    func testNewSearchInvalidatesPendingDetailRead() async throws {
+        let repository = DelayedBrowserRepository(item: entry())
+        let store = VaultStore()
+        store.use(repository)
+        store.unlock()
+        await store.waitForUnlock()
+        let integration = await connected(store)
+        let found = await integration.handle(request(.find, origin: "https://example.com"))
+        let selection = try XCTUnwrap(found.matches?.first?.selection)
+        repository.delays = true
+        let pending = Task { await integration.handle(request(.details, origin: "https://example.com", selection: selection)) }
+        for _ in 0..<100 where repository.continuation == nil { await Task.yield() }
+        let continuation = try XCTUnwrap(repository.continuation)
+        _ = await integration.handle(request(.find, origin: "https://example.com"))
+        continuation.resume()
+        let response = await pending.value
+        XCTAssertEqual(response.result, .stale)
+        XCTAssertNil(response.entry)
+        XCTAssertNil(response.selection)
+    }
+
+    func testOversizedDetailAndSecretFieldAreRejectedWithoutTruncation() async throws {
+        var item = entry()
+        item.notes = String(repeating: "a", count: BrowserTransport.maximumBytes)
+        item.password = item.notes
+        let store = VaultStore(items: [item])
+        let integration = await connected(store)
+        for (command, field) in [(BrowserCommand.details, Optional<String>.none), (.field, "password")] {
+            let found = await integration.handle(request(.find, origin: "https://example.com"))
+            let response = await integration.handle(request(command, origin: "https://example.com",
+                selection: try XCTUnwrap(found.matches?.first?.selection), field: field))
+            XCTAssertEqual(response.result, .tooLarge)
+            XCTAssertNil(response.entry)
+            XCTAssertNil(response.value)
+            XCTAssertNil(response.selection)
         }
     }
 
@@ -163,6 +358,11 @@ final class BrowserIntegrationTests: XCTestCase {
         let credential = request(.credential, origin: "https://example.com", selection: selection)
         let filled = try await Task.detached { try BrowserTransport.exchange(credential, directory: directory) }.value
         XCTAssertEqual(filled.credential?.password, "synthetic-password")
+        let next = try await Task.detached { try BrowserTransport.exchange(find, directory: directory) }.value
+        let usernameRequest = request(.username, origin: "https://example.com", selection: try XCTUnwrap(next.matches?.first?.selection))
+        let username = try await Task.detached { try BrowserTransport.exchange(usernameRequest, directory: directory) }.value
+        XCTAssertEqual(username.username, "synthetic-user")
+        XCTAssertNil(username.credential)
         integration.revokeConnections()
         let revoked = try await Task.detached { try BrowserTransport.exchange(find, directory: directory) }.value
         XCTAssertEqual(revoked.result, .unpaired)

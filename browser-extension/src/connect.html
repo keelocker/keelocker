@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Connect KeeLocker</title>
+  <link rel="stylesheet" href="popup.css">
+  <link rel="stylesheet" href="connect.css">
+</head>
+<body>
+  <article class="connection" aria-labelledby="heading">
+    <header>
+      <img class="mark" src="icons/keelocker-64.png" srcset="icons/keelocker-128.png 2x" width="48" height="48" alt="">
+      <strong>KeeLocker</strong>
+    </header>
+    <main>
+      <h1 id="heading">Connecting to KeeLocker</h1>
+      <p id="status" role="status" aria-live="polite">Checking the app on this Mac…</p>
+      <div id="pairing" hidden>
+        <span>Match this code in KeeLocker</span>
+        <strong id="code"></strong>
+        <p>Approve only if the codes match. Choose the vault you want to use in the app.</p>
+      </div>
+      <p id="waiting" hidden>Waiting for approval in KeeLocker…</p>
+      <button id="primary" hidden>Try again</button>
+    </main>
+    <footer>Passwords stay in your vault on this Mac.</footer>
+  </article>
+  <script src="connect.js"></script>
+</body>
+</html>

@@ -658,16 +658,18 @@ final class VaultStore: ObservableObject {
         return result
     }
 
-    func browserCredential(id: UUID, origin: String, session: UUID, revision: UUID) async -> BrowserCredential? {
+    func browserEntry(id: UUID, origin: String, session: UUID, revision: UUID) async -> VaultEntry? {
         func permitted() -> Bool {
             session == generation && revision == snapshotRevision && !isLocked && !isBusy && !isDirty &&
                 !hasDraft && operationFailure == nil && inspectedEntryID == nil && !isInspectingBackups &&
-                activeItems.contains { $0.id == id && BrowserOrigin.canonical($0.website) == origin }
+                activeItems.contains { $0.id == id && !$0.protectedStandardFields.contains(.website) &&
+                    BrowserOrigin.canonical($0.website) == origin }
         }
         guard permitted(), let repository else { return nil }
         guard let entry = try? await repository.entry(id), !Task.isCancelled,
-              permitted(), !entry.isRedacted, BrowserOrigin.canonical(entry.website) == origin else { return nil }
-        return BrowserCredential(username: entry.username, password: entry.password)
+              permitted(), entry.id == id, !entry.isRedacted, !entry.protectedStandardFields.contains(.website),
+              BrowserOrigin.canonical(entry.website) == origin else { return nil }
+        return entry
     }
 
     private func apply(_ vault: Vault) {
