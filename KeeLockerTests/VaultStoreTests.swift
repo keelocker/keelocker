@@ -180,7 +180,7 @@ final class VaultStoreTests: XCTestCase {
         let groupID = UUID().uuidString
         let icons = (0..<4_000).map { CoreCustomIcon(id: UUID().uuidString, name: "Synthetic \($0)", data: Data([1])) }
         let entries = icons.map { icon in
-            CoreEntry(id: UUID().uuidString, groupId: groupID, title: "Synthetic", username: "", password: "",
+            CoreEntry(id: UUID().uuidString, groupId: groupID, protectedStandardFields: [], title: "Synthetic", username: "", password: "",
                       url: "", notes: "", tags: [], customFields: [], attachments: [], historyCount: 0,
                       createdAt: nil, modifiedAt: nil, otp: nil, icon: .custom(id: icon.id),
                       websiteIconOrigin: nil, hasExplicitIcon: false)

@@ -369,6 +369,7 @@ final class RustVaultRepository: VaultRepository {
                                group: group, isFavorite: e.tags.contains(favoriteTag), iconName: "key.fill", iconColor: .indigo,
                                modifiedAt: e.modifiedAt.map { Date(timeIntervalSince1970: Double($0)) } ?? .distantPast,
                                createdAt: e.createdAt.map { Date(timeIntervalSince1970: Double($0)) })
+        result.protectedStandardFields = Set(e.protectedStandardFields.compactMap(VaultItem.StandardField.init(rawValue:)))
         result.attachments = e.attachments.map { AttachmentMetadata(name: $0.name, size: $0.size) }
         result.historyCount = Int(clamping: e.historyCount)
         result.hasExplicitIcon = e.hasExplicitIcon

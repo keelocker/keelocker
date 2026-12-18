@@ -43,6 +43,32 @@ fn fixture(path: &Path) -> String {
     id.to_string()
 }
 
+#[test]
+fn standard_field_protection_survives_both_read_projections() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("protected.kdbx");
+    let mut db = Database::new();
+    db.config.kdf_config = KdfConfig::Aes { rounds: 10 };
+    db.root_mut().add_entry().edit(|entry| {
+        for name in ["Title", "UserName", "URL", "Notes"] {
+            entry.set_protected(name, "synthetic");
+        }
+    });
+    db.save(&mut fs::File::create(&path).unwrap(), key())
+        .unwrap();
+    let vault = CoreVault::open(path.to_string_lossy().into(), PASSWORD.into(), None).unwrap();
+    let row = vault.snapshot().unwrap().entries.remove(0);
+    let detail = vault.entry(row.id.clone()).unwrap();
+    assert_eq!(
+        row.protected_standard_fields,
+        ["Title", "UserName", "URL", "Notes"]
+    );
+    assert_eq!(
+        row.protected_standard_fields,
+        detail.protected_standard_fields
+    );
+}
+
 fn assert_entry(entry: CoreEntry) {
     assert_eq!(entry.password, "   ");
     assert_eq!(entry.notes, " \u{2003} ");

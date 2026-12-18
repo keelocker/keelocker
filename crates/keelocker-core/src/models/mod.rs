@@ -66,6 +66,7 @@ pub enum CoreIconEdit {
 pub struct CoreEntry {
     pub id: String,
     pub group_id: String,
+    pub protected_standard_fields: Vec<String>,
     pub title: String,
     pub username: String,
     pub password: String,

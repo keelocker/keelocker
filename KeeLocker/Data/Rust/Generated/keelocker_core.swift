@@ -1398,6 +1398,7 @@ public func FfiConverterTypeCoreCustomIcon_lower(_ value: CoreCustomIcon) -> Rus
 public struct CoreEntry: Equatable, Hashable {
     public var id: String
     public var groupId: String
+    public var protectedStandardFields: [String]
     public var title: String
     public var username: String
     public var password: String
@@ -1416,9 +1417,10 @@ public struct CoreEntry: Equatable, Hashable {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, groupId: String, title: String, username: String, password: String, url: String, notes: String, tags: [String], customFields: [CoreCustomField], attachments: [CoreAttachmentMetadata], historyCount: UInt64, createdAt: Int64?, modifiedAt: Int64?, otp: CoreOtp?, icon: CoreIcon?, websiteIconOrigin: String?, hasExplicitIcon: Bool) {
+    public init(id: String, groupId: String, protectedStandardFields: [String], title: String, username: String, password: String, url: String, notes: String, tags: [String], customFields: [CoreCustomField], attachments: [CoreAttachmentMetadata], historyCount: UInt64, createdAt: Int64?, modifiedAt: Int64?, otp: CoreOtp?, icon: CoreIcon?, websiteIconOrigin: String?, hasExplicitIcon: Bool) {
         self.id = id
         self.groupId = groupId
+        self.protectedStandardFields = protectedStandardFields
         self.title = title
         self.username = username
         self.password = password
@@ -1454,6 +1456,7 @@ public struct FfiConverterTypeCoreEntry: FfiConverterRustBuffer {
             try CoreEntry(
                 id: FfiConverterString.read(from: &buf), 
                 groupId: FfiConverterString.read(from: &buf), 
+                protectedStandardFields: FfiConverterSequenceString.read(from: &buf), 
                 title: FfiConverterString.read(from: &buf), 
                 username: FfiConverterString.read(from: &buf), 
                 password: FfiConverterString.read(from: &buf), 
@@ -1475,6 +1478,7 @@ public struct FfiConverterTypeCoreEntry: FfiConverterRustBuffer {
     public static func write(_ value: CoreEntry, into buf: inout [UInt8]) {
         FfiConverterString.write(value.id, into: &buf)
         FfiConverterString.write(value.groupId, into: &buf)
+        FfiConverterSequenceString.write(value.protectedStandardFields, into: &buf)
         FfiConverterString.write(value.title, into: &buf)
         FfiConverterString.write(value.username, into: &buf)
         FfiConverterString.write(value.password, into: &buf)

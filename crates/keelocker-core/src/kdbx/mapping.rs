@@ -125,6 +125,11 @@ pub fn entry_in_group(source: EntryRef<'_>, secrets: bool, group_id: String) -> 
     CoreEntry {
         id: source.id().to_string(),
         group_id,
+        protected_standard_fields: STANDARD
+            .iter()
+            .filter(|&&key| source.fields.get(key).is_some_and(|v| v.is_protected()))
+            .map(|&key| key.to_owned())
+            .collect(),
         title: source.get_title().unwrap_or_default().into(),
         username: source.get_username().unwrap_or_default().into(),
         password: if secrets {
