@@ -104,9 +104,10 @@ Twofish is outside the tested interoperability matrix.
 
 ## Browser extension (development)
 
-Chrome and Firefox builds are available from the shared `browser-extension`
+Chrome, Chromium and Firefox builds are available from the shared `browser-extension`
 sources. Enable **Browser integration** in KeeLocker Settings, connect the
-extension and select a matching login to fill the current sign-in form. The app
+extension and open a matching login to inspect or copy fields. Choose **Fill**
+to fill an eligible sign-in form without submitting it. The app
 must be running and the connected vault unlocked. This development version uses
 manual extension loading and session-only connections; it is not published in
 browser stores. See [setup and supported forms](docs/browser-integration.md#local-setup-and-synthetic-acceptance).

@@ -43,7 +43,13 @@ in the native connection dialog. `RootView` continues to own its window's store;
 there is no second repository/session opened for the browser and no implicit
 switch to the frontmost window. Reads fetch complete entries through the store's
 repository and recheck session, revision, website and busy/draft/dirty guards.
-The browser path is read-only. The [browser contract](browser-integration.md)
+The browser path is read-only. Listing and viewing same-site entries do not
+require an eligible fill target. Card responses omit protected values; explicit
+Show reads one field and Copy uses the app's existing clipboard ownership.
+Both list and detail projections carry the KDBX standard field protection
+flags. The adapter maps them onto the application model so browser matching
+can skip protected websites and redact protected metadata before serialization.
+The [browser contract](browser-integration.md)
 defines exact origin matching, one-time selections, session-only pairing and the
 separate distribution steps.
 
