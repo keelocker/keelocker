@@ -1,4 +1,5 @@
 import Foundation
+import KeeLockerBrowserProtocol
 
 @MainActor
 final class VaultStore: ObservableObject {
@@ -54,6 +55,7 @@ final class VaultStore: ObservableObject {
     private var quickUnlockRegistration: QuickUnlockRegistration?
     private var unlockTask: Task<Void, Never>?
     private var generation = UUID()
+    private(set) var browserVaultIdentity = UUID()
     private var operationTask: Task<Void, Never>?
     private var selectionTask: Task<Void, Never>?
     private var selectionGeneration = UUID()
@@ -161,6 +163,7 @@ final class VaultStore: ObservableObject {
 
     func use(_ repository: any VaultRepository, fileURL: URL? = nil) {
         lock()
+        browserVaultIdentity = UUID()
         self.repository = repository
         self.fileURL = fileURL
         capabilities = repository.capabilities
@@ -655,6 +658,20 @@ final class VaultStore: ObservableObject {
         return result
     }
 
+    func browserEntry(id: UUID, origin: String, session: UUID, revision: UUID) async -> VaultEntry? {
+        func permitted() -> Bool {
+            session == generation && revision == snapshotRevision && !isLocked && !isBusy && !isDirty &&
+                !hasDraft && operationFailure == nil && inspectedEntryID == nil && !isInspectingBackups &&
+                activeItems.contains { $0.id == id && !$0.protectedStandardFields.contains(.website) &&
+                    BrowserOrigin.canonical($0.website) == origin }
+        }
+        guard permitted(), let repository else { return nil }
+        guard let entry = try? await repository.entry(id), !Task.isCancelled,
+              permitted(), entry.id == id, !entry.isRedacted, !entry.protectedStandardFields.contains(.website),
+              BrowserOrigin.canonical(entry.website) == origin else { return nil }
+        return entry
+    }
+
     private func apply(_ vault: Vault) {
         snapshotRevision = UUID()
         vaultName = vault.name
@@ -667,7 +684,10 @@ final class VaultStore: ObservableObject {
         items = vault.entries
         isDirty = vault.isDirty
         if let url = vault.fileURL {
-            if fileURL != url { quickUnlockRegistration = nil }
+            if fileURL != url {
+                quickUnlockRegistration = nil
+                browserVaultIdentity = UUID()
+            }
             fileURL = url
             preferences?.set(url.path, forKey: "lastVaultPath")
         }

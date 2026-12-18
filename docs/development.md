@@ -57,6 +57,7 @@ across lanes and feed-publication retry separately from release-asset retry.
 | UI interaction or hierarchy | Swift tests and focused UI/manual checks on the existing design. Report native picker/focus/layout behavior separately from unit coverage. |
 | Save performance | Release timing on synthetic fixtures; retain independent reopen/interop checks and current KDF settings. |
 | Touch ID or key material | Run `QuickUnlockTests` and Rust `session_key_material_*` regressions, regenerate bindings for exported API changes, and verify the native biometric boundary separately on a Touch ID Mac. |
+| Browser protocol, pairing, IPC, website matching or filling | Run the Swift package tests, `BrowserIntegrationTests`, both extension builds and Node routing/connection tests; for DOM changes also run the isolated Chromium check, for scripting/message changes run `node browser-extension/tests/runtime.browser.mjs`, and for connection UI changes run `node browser-extension/tests/connection.browser.mjs`. Verify the native connection dialog and installed Chrome/Firefox flow separately using [browser integration](browser-integration.md). |
 
 Rust regressions live in the [integration test directory](../crates/keelocker-core/tests)
 and inline unit-test modules. Persistence fault injection belongs beside the

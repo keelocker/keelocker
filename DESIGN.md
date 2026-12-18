@@ -31,8 +31,15 @@ The detail title and its editing field share the same 30 pt semibold font, nativ
 - Detail field actions use small native bordered icon buttons; the favorite button uses the regular system control size and an orange filled star when selected. Both reserve a 16 pt symbol slot to keep changing icons from moving adjacent content; button padding and interaction states remain native.
 - Toolbar: standard SwiftUI toolbar items for sort and add, with system sizing, hover and pressed states. Search uses `.searchable` in the toolbar with system focus and clearing behavior.
 - Credential groups: one grouped surface per semantic section, 14 pt radius, hairline separator only between rows.
+- Browser popup: keep the connection status and Disconnect menu in a compact toolbar. Pair each entry title with the exact site origin and carry the initial from list to detail. Show site logins independently of the form. A row opens its card; the separate Fill button appears for an eligible form. Use one scrollable group with inset separators and a More details disclosure for metadata. Keep Fill outside the group. Mask protected values until Show. Give field actions 40 px targets, accessible names and tooltips; confirm a copy in place without resizing the popup.
 
 ## 5. Layout principles
+
+The browser connection window follows a macOS confirmation-dialog composition:
+centered app icon, compact system typography, a quiet code group and one primary
+action. Use neutral light/dark surfaces and restrained shadow rather than a
+full-width branded header or decorative glass. Keep the code comparison and
+explicit native approval visible in the flow.
 
 The default window is 1180 by 760 pt. Sidebar width is 220 to 272 pt, item list width is 300 to 390 pt, and detail content has a readable 760 pt maximum. The spacing ladder is 4, 8, 12, 16, 24, 32 and 40 pt.
 

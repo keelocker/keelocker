@@ -110,6 +110,9 @@ for notice in LICENSE THIRD_PARTY_NOTICES.md; do
 done
 find "$APP" -print > "$OUTPUT/bundle-files.txt"
 EXECUTABLE="$APP/Contents/MacOS/KeeLocker"
+HOST="$APP/Contents/Helpers/keelocker-browser-host"
+[[ -f "$HOST" && ! -L "$HOST" && -x "$HOST" ]] || die "Missing browser native host"
+cmp "$ROOT/browser-extension/identity.json" "$APP/Contents/Resources/browser-identity.json" || die "Missing or stale browser identity"
 FRAMEWORK="$APP/Contents/Frameworks/Sparkle.framework"
 [[ "$(plist SUPublicEDKey)" == "$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$ROOT/KeeLocker/Updates/Info.plist")" ]] || die "Unexpected update public key"
 [[ "$(plist SUFeedURL)" == "https://raw.githubusercontent.com/keelocker/keelocker/updates/appcast.xml" ]] || die "Unexpected update feed"
@@ -129,7 +132,7 @@ PY
 # Admit only the pinned framework's reviewed binaries.
 while IFS= read -r -d '' item; do
     description="$(file -b "$item")"
-    if [[ "$description" == *Mach-O* && "$item" != "$EXECUTABLE" ]]; then
+    if [[ "$description" == *Mach-O* && "$item" != "$EXECUTABLE" && "$item" != "$HOST" ]]; then
         case "$item" in
             "$FRAMEWORK/Versions/B/Sparkle"|"$FRAMEWORK/Versions/B/Autoupdate"|\
             "$FRAMEWORK/Versions/B/Updater.app/Contents/MacOS/Updater"|\
@@ -168,6 +171,30 @@ while IFS= read -r dependency; do
         *) die "Non-system dynamic dependency needs review: $dependency" ;;
     esac
 done < <(awk '/^\t/ { print $1 }' "$OUTPUT/libraries.txt")
+
+# The browser helper is built from our dependency-free Swift package.
+# Check it independently before signing the enclosing application.
+lipo -archs "$HOST" > "$OUTPUT/browser-host-architectures.txt"
+read -r -a host_archs < "$OUTPUT/browser-host-architectures.txt"
+[[ ${#host_archs[@]} == ${#expected_archs[@]} ]] || die "Unexpected browser host architecture count"
+for arch in $ARCHS; do
+    lipo "$HOST" -verify_arch "$arch"
+done
+vtool -show-build "$HOST" > "$OUTPUT/browser-host-build.txt"
+host_min_versions="$(awk '$1 == "minos" { print $2 }' "$OUTPUT/browser-host-build.txt")"
+[[ -n "$host_min_versions" ]] || die "No browser host deployment target found"
+while IFS= read -r min_version; do
+    [[ "$min_version" == 14.0 || "$min_version" == 14.0.0 ]] || die "Browser host requires macOS $min_version"
+done <<< "$host_min_versions"
+otool -L "$HOST" > "$OUTPUT/browser-host-libraries.txt"
+while IFS= read -r dependency; do
+    case "$dependency" in
+        /System/Library/*|/usr/lib/*) ;;
+        *) die "Non-system browser host dependency needs review: $dependency" ;;
+    esac
+done < <(awk '/^\t/ { print $1 }' "$OUTPUT/browser-host-libraries.txt")
+codesign --force --sign - --options runtime --timestamp=none "$HOST"
+codesign --verify --strict "$HOST"
 
 # An ad-hoc integrity seal is needed for Apple Silicon. It does not identify a
 # developer or provide notarization, and distribution requires no certificate.

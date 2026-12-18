@@ -10,6 +10,11 @@
         AF1000000000000000000001 = {isa = PBXBuildFile; fileRef = BF1000000000000000000001; };
         AF1000000000000000000002 = {isa = PBXBuildFile; productRef = EF1000000000000000000001; };
         AF1000000000000000000003 = {isa = PBXBuildFile; fileRef = BF1000000000000000000003; };
+        AB1000000000000000000001 = {isa = PBXBuildFile; fileRef = BB1000000000000000000001; };
+        AB1000000000000000000002 = {isa = PBXBuildFile; fileRef = BB1000000000000000000002; };
+        AB1000000000000000000003 = {isa = PBXBuildFile; fileRef = BB1000000000000000000003; };
+        AB1000000000000000000004 = {isa = PBXBuildFile; productRef = EB1000000000000000000001; };
+        AB1000000000000000000006 = {isa = PBXBuildFile; fileRef = BB1000000000000000000006; };
         AE000000000000000000000D /* AttachmentExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE000000000000000000000D; };
         AE000000000000000000000E /* AttachmentExportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE000000000000000000000E; };
         AE000000000000000000000C /* RecoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE000000000000000000000C; };
@@ -70,6 +75,10 @@
 /* Begin PBXFileReference section */
         BF1000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeeLocker/Updates/AppUpdater.swift; sourceTree = SOURCE_ROOT; };
         BF1000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeeLockerTests/AppUpdateTests.swift; sourceTree = SOURCE_ROOT; };
+        BB1000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeeLocker/Browser/BrowserIntegration.swift; sourceTree = SOURCE_ROOT; };
+        BB1000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeeLocker/Browser/BrowserServer.swift; sourceTree = SOURCE_ROOT; };
+        BB1000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeeLocker/Browser/BrowserRegistration.swift; sourceTree = SOURCE_ROOT; };
+        BB1000000000000000000006 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeeLockerTests/BrowserIntegrationTests.swift; sourceTree = SOURCE_ROOT; };
         BE000000000000000000000D /* AttachmentExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeeLocker/Data/macOS/AttachmentExport.swift; sourceTree = SOURCE_ROOT; };
         BE000000000000000000000E /* AttachmentExportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeeLockerTests/AttachmentExportTests.swift; sourceTree = SOURCE_ROOT; };
         BE000000000000000000000C /* RecoveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeeLockerTests/RecoveryTests.swift; sourceTree = SOURCE_ROOT; };
@@ -121,6 +130,7 @@
 			buildActionMask = 2147483647;
 			files = (
                 AF1000000000000000000002,
+                AB1000000000000000000004,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -146,6 +156,10 @@
 			children = (
                 BF1000000000000000000001,
                 BF1000000000000000000003,
+                BB1000000000000000000001,
+                BB1000000000000000000002,
+                BB1000000000000000000003,
+                BB1000000000000000000006,
 				D10000000000000000000002 /* KeeLocker */,
 				D20000000000000000000001 /* KeeLockerTests */,
 				D30000000000000000000001 /* KeeLockerUITests */,
@@ -269,13 +283,14 @@
 				C10000000000000000000001 /* Frameworks */,
 				C10000000000000000000003 /* Resources */,
                 CF1000000000000000000001 /* Sign Sparkle */,
+                CD1000000000000000000001 /* Browser host */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 			);
 			name = KeeLocker;
-            packageProductDependencies = (EF1000000000000000000001,);
+            packageProductDependencies = (EF1000000000000000000001, EB1000000000000000000001,);
 			productName = KeeLocker;
 			productReference = B1000000000000000000000C /* KeeLocker.app */;
 			productType = "com.apple.product-type.application";
@@ -321,8 +336,12 @@
 /* Begin XCRemoteSwiftPackageReference section */
         EF1000000000000000000002 = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/sparkle-project/Sparkle"; requirement = {kind = exactVersion; version = 2.10.0; }; };
 /* End XCRemoteSwiftPackageReference section */
+/* Begin XCLocalSwiftPackageReference section */
+        EB1000000000000000000002 = {isa = XCLocalSwiftPackageReference; relativePath = "packages/browser-bridge"; };
+/* End XCLocalSwiftPackageReference section */
 /* Begin XCSwiftPackageProductDependency section */
         EF1000000000000000000001 = {isa = XCSwiftPackageProductDependency; package = EF1000000000000000000002; productName = Sparkle; };
+        EB1000000000000000000001 = {isa = XCSwiftPackageProductDependency; package = EB1000000000000000000002; productName = KeeLockerBrowserProtocol; };
 /* End XCSwiftPackageProductDependency section */
 
 /* Begin PBXProject section */
@@ -357,7 +376,7 @@
 			mainGroup = D10000000000000000000001;
 			productRefGroup = D10000000000000000000007 /* Products */;
 			projectDirPath = "";
-            packageReferences = (EF1000000000000000000002,);
+            packageReferences = (EF1000000000000000000002, EB1000000000000000000002,);
 			projectRoot = "";
 			targets = (
 				E10000000000000000000001 /* KeeLocker */,
@@ -396,6 +415,7 @@
 
 /* Begin PBXShellScriptBuildPhase section */
         CF1000000000000000000001 = {isa = PBXShellScriptBuildPhase; alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputPaths = (); outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/bash; shellScript = "bash \"$SRCROOT/scripts/sign-sparkle.sh\" \"$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH/Sparkle.framework\""; };
+        CD1000000000000000000001 = {isa = PBXShellScriptBuildPhase; alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputPaths = (); outputPaths = ("$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/keelocker-browser-host", "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Resources/browser-identity.json"); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/bash; shellScript = "bash \"$SRCROOT/scripts/build-browser-host.sh\""; };
  CD0000000000000000000001 = {isa = PBXShellScriptBuildPhase; alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputPaths = (); outputPaths = ("$(BUILT_PRODUCTS_DIR)/libkeelocker_core.a"); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/bash; shellScript = "bash \"$SRCROOT/scripts/build-rust.sh\""; };
 /* End PBXShellScriptBuildPhase section */
 /* Begin PBXSourcesBuildPhase section */
@@ -404,6 +424,9 @@
 			buildActionMask = 2147483647;
 			files = (
                 AF1000000000000000000001,
+                AB1000000000000000000001,
+                AB1000000000000000000002,
+                AB1000000000000000000003,
 				AB0000000000000000000000,
 				AB0000000000000000000001,
 				AB0000000000000000000002,
@@ -441,6 +464,7 @@
 			buildActionMask = 2147483647;
 			files = (
                 AF1000000000000000000003,
+                AB1000000000000000000006,
 				A20000000000000000000001 /* VaultStoreTests.swift in Sources */,
                 AE0000000000000000000009 /* FaviconTests.swift in Sources */,
                 AE000000000000000000000C /* RecoveryTests.swift in Sources */,

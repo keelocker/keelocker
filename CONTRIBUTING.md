@@ -5,6 +5,33 @@ or submit a focused pull request with its behavior, regression evidence and
 remaining limitations. Report vulnerabilities through [SECURITY.md](SECURITY.md),
 not a public issue containing exploit details or secrets.
 
+## Branches and commits
+
+Name work branches `<type>/<short-kebab-case-description>`, for example
+`feat/browser-extension` or `fix/native-host-registration`. Choose the prefix
+by the purpose of the change:
+
+| Prefix | Change |
+| --- | --- |
+| `feat/` | New features |
+| `fix/` | Bug fixes |
+| `docs/` | Documentation |
+| `refactor/` | Code restructuring without changing behavior |
+| `test/` | Tests |
+| `perf/` | Performance improvements |
+| `build/` | Build tooling and dependencies |
+| `ci/` | Continuous integration |
+| `chore/` | Other maintenance |
+
+Keep `main` as the integration branch. Name work branches after their task,
+without agent prefixes such as `codex/`. This branch naming scheme is a project
+convention; Conventional Commits defines commit messages rather than branch names.
+
+Use Conventional Commits subjects: `<type>[optional scope]: <description>`,
+for example `feat(browser): add login filling` or `fix: register Chromium native host`.
+Use `!` after the type/scope for a breaking change and explain it in the commit body
+with a `BREAKING CHANGE:` footer.
+
 ## Development
 
 Start with the [build setup](README.md#build), [architecture](docs/architecture.md)

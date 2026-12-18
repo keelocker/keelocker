@@ -18,6 +18,21 @@ defaults:
     shell: bash
 
 jobs:
+  browser:
+    name: Browser extension builds and authorization tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require Node runtime
+        run: node --version
+      - name: Build Chrome and Firefox extensions
+        run: node browser-extension/build.mjs
+      - name: Browser routing and navigation guards
+        run: node --test browser-extension/tests/background.test.mjs browser-extension/tests/connect.test.mjs
+
   rust:
     name: Rust (${{ matrix.channel }})
     runs-on: ubuntu-24.04
@@ -109,6 +124,8 @@ jobs:
         run: rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
       - name: Compare generated bindings with exported API
         run: bash scripts/check-bindings.sh
+      - name: Browser protocol and native framing tests
+        run: swift test --package-path packages/browser-bridge --scratch-path "$RUNNER_TEMP/browser-bridge"
       - name: Locked Rust tests on macOS, including filesystem safety
         run: cargo test --locked -p keelocker-core --all-features
       - name: Build macOS app

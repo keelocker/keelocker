@@ -26,6 +26,10 @@ struct VaultItem: Identifiable, Hashable, Sendable {
     var historyCount: Int = 0
     // List snapshots omit secrets and must never replace a complete entry.
     var isRedacted = false
+    enum StandardField: String, Sendable {
+        case title = "Title", username = "UserName", password = "Password", website = "URL", notes = "Notes"
+    }
+    var protectedStandardFields: Set<StandardField> = []
 
     mutating func chooseIcon(_ icon: VaultEntryIcon) {
         self.icon = icon

@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>KeeLocker synthetic sign-in</title></head>
+<body>
+  <h1>Synthetic sign-in</h1>
+  <p>Use artificial credentials only. This form does not submit them.</p>
+  <form onsubmit="event.preventDefault(); document.getElementById('result').textContent = 'Synthetic sign-in submitted';">
+    <p><label>Username <input name="username" autocomplete="username"></label></p>
+    <p><label>Password <input name="password" type="password" autocomplete="current-password"></label></p>
+    <button>Sign in</button>
+  </form>
+  <p id="result" role="status"></p>
+</body>
+</html>

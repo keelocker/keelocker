@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @ObservedObject private var updates = AppUpdater.shared
+    @ObservedObject private var browser = BrowserIntegration.shared
     @AppStorage("appearance") private var appearanceRawValue = AppearanceChoice.system.rawValue
     @AppStorage("concealUsernames") private var concealUsernames = false
     @AppStorage("clearClipboard") private var clearClipboard = true
@@ -77,6 +78,24 @@ struct SettingsView: View {
                 Text("Updates")
             } footer: {
                 Text("Download signed updates from GitHub. Installation replaces this copy of KeeLocker and restarts the app when you’re ready.")
+            }
+
+            Section {
+                Toggle("Enable browser integration", isOn: Binding(
+                    get: { browser.isEnabled }, set: browser.setEnabled
+                ))
+                .accessibilityIdentifier("settings.browserIntegration")
+                if browser.connectedBrowsers > 0 {
+                    LabeledContent("Connected browsers", value: String(browser.connectedBrowsers))
+                    Button("Revoke browser connections", action: browser.revokeConnections)
+                }
+                if let failure = browser.failure {
+                    Text(failure).foregroundStyle(.red)
+                }
+            } header: {
+                Text("Browser integration")
+            } footer: {
+                Text("Connect the KeeLocker extension for Chrome, Chromium or Firefox to fill matching logins. Enable again after restarting KeeLocker. Connections require confirmation and last until Quit.")
             }
 
             Section {
