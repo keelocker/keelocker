@@ -4,8 +4,8 @@ name: Release DMG
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag (draft for publication, published for channel retry)
-        required: true
+        description: Leave blank to publish the only draft, or enter a tag. Required for channel retries.
+        required: false
         type: string
       refresh_channels:
         description: Only retry channel feed publication for an already published release
@@ -34,11 +34,41 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       RUSTUP_TOOLCHAIN: stable
       KEELOCKER_RELEASE_ARCHS: arm64 x86_64
-      RELEASE_TAG: ${{ inputs.tag }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Resolve release tag
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          REFRESH_CHANNELS: ${{ inputs.refresh_channels }}
+        run: |
+          if [[ -z "$TAG" ]]; then
+            if [[ "$REFRESH_CHANNELS" == true ]]; then
+              echo "::error::Enter the published release tag to retry channel publication."
+              exit 1
+            fi
+            if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
+              echo "::error::Start a new workflow run with the original tag to avoid selecting a different draft."
+              exit 1
+            fi
+            TAG="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+              jq -er '
+                [.[][] | select(.draft == true)] |
+                if length == 0 then error("No draft release found. Create a draft first.")
+                elif length > 1 then error("Multiple drafts found. Enter the tag to publish.")
+                else .[0].tag_name end')"
+          fi
+          if [[ ! "$TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]; then
+            echo "::error::Invalid release tag. Use a version such as 0.1.0-beta.6."
+            exit 1
+          fi
+          echo "Selected release $TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+      - name: Check out the selected release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: refs/tags/${{ inputs.tag }}
+          ref: refs/tags/${{ steps.release.outputs.tag }}
           persist-credentials: false
       - name: Load publishing tools from the selected workflow revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,10 +79,6 @@ jobs:
       - name: Resolve candidate version
         run: |
           label="${RELEASE_TAG#v}"
-          if [[ ! "$label" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]; then
-            echo "Invalid release tag" >&2
-            exit 1
-          fi
           build_number="$(awk '/CURRENT_PROJECT_VERSION =/ { gsub(/;/, "", $3); versions[$3] = 1 } END { for (v in versions) { value = v; count++ } if (count != 1 || value !~ /^[1-9][0-9]*$/) exit 1; print value }' KeeLocker.xcodeproj/project.pbxproj)"
           echo "KEELOCKER_RELEASE_LABEL=$label" >> "$GITHUB_ENV"
           echo "KEELOCKER_BUILD_NUMBER=$build_number" >> "$GITHUB_ENV"

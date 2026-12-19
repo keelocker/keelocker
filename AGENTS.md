@@ -60,5 +60,5 @@ Read the relevant topic before modifying its code; there is no need to load the 
 | Change Touch ID, cached key material or authentication lifetime | [Session Quick Unlock](docs/touch-id.md), [QuickUnlockTests.swift](KeeLockerTests/QuickUnlockTests.swift) |
 | Change browser integration or extension | [browser-extension/AGENTS.md](browser-extension/AGENTS.md) |
 | Change dependencies, license notices or contribution/security policy | [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [notice provenance](licenses/README.md), development guide |
-| Build a release DMG, publish assets or verify installation | [Release procedure](docs/release.md), [release workflow](.github/workflows/release.yml) |
+| Select a release draft, build a DMG, publish assets or verify installation | [Release procedure](docs/release.md), [release workflow](.github/workflows/release.yml) |
 | Change update UI, signing, feed publication or restart | [App updates](docs/updates.md), [AppUpdateTests.swift](KeeLockerTests/AppUpdateTests.swift) |
