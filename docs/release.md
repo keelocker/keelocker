@@ -7,10 +7,8 @@ This distribution method does not require an Apple Developer account.
 
 ## Version and build
 
-The browser extension release candidate is `0.1.0-beta.6`, build `6`. The Xcode app version remains
-numeric (`0.1.0`); the beta label belongs in the tag and DMG name. Increase the
-build number when replacing a candidate with fixes. The Rust crate version is
-independent of the app version.
+For `0.1.0-beta.6`, use app version `0.1.0` and [build number](development.md#build-numbers) `6`.
+The Rust crate version is independent.
 
 Build from the reviewed revision with a clean working tree. Retain the revision,
 DMG checksum, build log and macOS/Xcode/Rust versions with the verification

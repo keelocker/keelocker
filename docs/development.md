@@ -8,6 +8,13 @@ The Xcode phase invokes [build-rust.sh](../scripts/build-rust.sh), which runs a 
 
 Use the focused commands in `AGENTS.md` first, then add the checks warranted by the changed behavior. Documentation changes need link/path/command inspection, not an application rebuild.
 
+## Build numbers
+
+Sparkle uses `CURRENT_PROJECT_VERSION` (`CFBundleVersion`) to detect updates.
+Before tagging a new release, set Debug and Release in the
+[Xcode project](../KeeLocker.xcodeproj/project.pbxproj) to the same build number,
+higher than all published Stable and Beta builds. Keep it unchanged on retries.
+
 ## Continuous integration
 
 [CI](../.github/workflows/ci.yml) runs locked Rust tests with all features on the
