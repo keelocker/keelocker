@@ -617,10 +617,18 @@ final class ToolbarHoverUITests: XCTestCase {
 
         let listTitle = app.toolbars.groups["toolbar.listTitle"]
         let sortButton = app.toolbars.menuButtons["toolbar.sort"]
+        let titleText = listTitle.staticTexts["All items"]
+        let countText = listTitle.staticTexts["9 logins"]
+        let sidebarDivider = app.splitters.element(boundBy: 0)
         XCTAssertTrue(listTitle.waitForExistence(timeout: 3))
         XCTAssertTrue(sortButton.waitForExistence(timeout: 3))
+        XCTAssertTrue(sidebarDivider.waitForExistence(timeout: 3))
+        XCTAssertTrue(titleText.exists)
+        XCTAssertTrue(countText.exists)
         XCTAssertEqual(listTitle.frame.midY, sortButton.frame.midY, accuracy: 1)
         XCTAssertLessThan(listTitle.frame.maxX, sortButton.frame.minX)
+        XCTAssertEqual(titleText.frame.minX - sidebarDivider.frame.maxX, 8, accuracy: 1)
+        XCTAssertEqual(countText.frame.minX, titleText.frame.minX, accuracy: 1)
     }
 
     func testListTitleClearsSidebarToggleWhenSidebarIsHidden() throws {
