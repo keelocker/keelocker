@@ -1,5 +1,10 @@
 # KeeLocker browser extension
 
+The MVP targets Google Chrome and Chromium on macOS. Follow the
+[installation instructions](../README.md#browser-extension) for the release ZIP.
+
+## Development
+
 Chrome, Chromium and Firefox share the code in `src`. The extension fills a selected login
 from KeeLocker on this Mac. KeeLocker must be running, browser integration enabled,
 and the connected vault unlocked. No server account or package install is required.

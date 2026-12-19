@@ -95,7 +95,7 @@ struct SettingsView: View {
             } header: {
                 Text("Browser integration")
             } footer: {
-                Text("Connect the KeeLocker extension for Chrome, Chromium or Firefox to fill matching logins. Enable again after restarting KeeLocker. Connections require confirmation and last until Quit.")
+                Text("Connect the KeeLocker extension in Chrome or Chromium to fill matching logins. Confirm the connection in KeeLocker. After restarting KeeLocker, enable integration and reconnect.")
             }
 
             Section {

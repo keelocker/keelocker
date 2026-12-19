@@ -61,10 +61,11 @@ revision, such as `0.1.0-beta.5`, using the [changelog](../CHANGELOG.md) for not
 Keep the release unpublished. Run **Actions → Release DMG → Run workflow** from
 the reviewed workflow revision and supply that tag. The workflow checks out the
 tag, uses publishing scripts from the selected workflow revision, uses the same
-pinned Xcode as CI and builds the universal DMG. Packaging sets the initial
-channel to Beta for prerelease tags and Stable for stable tags.
-It uploads the `.dmg`, `SHA256SUMS.txt` and signed `appcast.xml`, then downloads
-and verifies every asset before publishing the draft. Only a completed stable
+pinned Xcode as CI and builds the universal DMG and Chromium extension from the tag.
+Packaging sets the initial channel to Beta for prerelease tags and Stable for stable tags.
+It uploads the `.dmg`, `KeeLocker-Chromium-<version>.zip`, `SHA256SUMS.txt` and
+signed `appcast.xml`. The checksum file covers both the DMG and ZIP. The workflow
+downloads and verifies every asset before publishing the draft. Only a completed stable
 release becomes latest; beta tags require a prerelease draft. The previous update
 feed stays available during preparation and failed uploads. After publication,
 the workflow commits the merged signed Stable/Beta feed to the `updates` branch
@@ -79,17 +80,27 @@ The app also bundles `Contents/Helpers/keelocker-browser-host` and
 `Resources/browser-identity.json`. The protocol library links statically; the
 helper has no third-party Swift dependencies. Alongside Sparkle's reviewed binaries,
 packaging allows this known executable, checks its architecture, deployment target and system-library
-dependencies independently, then signs it before signing the outer app. Browser
-extensions are separate artifacts with their own store/signing process; follow
-the [browser integration contract](browser-integration.md) before publishing them.
+dependencies independently, then signs it before signing the outer app.
+
+The Chromium ZIP is for [manual installation](../README.md#browser-extension).
+The publisher checks the manifest, release label and required files. It compares
+the public key and native host name with the app in the selected DMG.
+Sparkle only updates the app. To reproduce the ZIP
+locally, use Node.js and Python 3 from the tagged checkout and substitute the
+release label without its leading `v`.
+
+```sh
+python3 browser-extension/package-chrome.py --output browser-extension/dist --label 0.1.0-beta.5
+python3 scripts/test-release-publication.py
+```
 
 The workflow obtains the release label from the tag and the numeric build
 number from the Xcode project. It uses the workflow's repository token for the
 asset upload and final publication. It does not create release drafts or replace
-assets. A rerun resumes from the uploaded DMG instead of substituting a rebuilt
-archive; checksum/feed mismatches or changed notes require inspection. Starting
-this workflow authorizes publication of that specific draft. Merely creating a
-draft, commit or pull request does not publish anything.
+assets. A rerun reuses the uploaded DMG and requires an existing Chromium ZIP to
+match the rebuild byte for byte. Checksum or feed mismatches and changed notes
+require inspection. Starting this workflow authorizes publication of that
+specific draft. Creating a draft, commit or pull request does not publish anything.
 
 ## Verify the downloadable artifact
 
@@ -103,6 +114,10 @@ drag KeeLocker to Applications, eject it and launch from Applications. Follow
 the documented **Open Anyway** flow without disabling Gatekeeper. Record the
 exact OS build, architecture and DMG checksum. A launch on the build machine
 or a fresh user account is useful evidence but does not cover a clean system.
+
+Check the Chromium ZIP against the same checksum file. On a fresh Google Chrome
+profile, [install the extension](../README.md#browser-extension) and verify
+pairing and filling with a [synthetic vault](browser-integration.md#local-setup-and-synthetic-acceptance).
 
 Exercise password/key-file unlock, edit/save, Quit/reopen and independent
 KeePassXC reopen. Check conflict Save Copy/Reload Latest, failed writes, Lock,

@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
+const output = process.env.KEELOCKER_EXTENSION_OUTPUT || path.join(root, "dist");
+const release = process.env.KEELOCKER_RELEASE_LABEL;
 const identity = JSON.parse(await readFile(path.join(root, "identity.json"), "utf8"));
 const chromeID = [...createHash("sha256").update(Buffer.from(identity.chromePublicKey, "base64")).digest().subarray(0, 16)]
   .flatMap(byte => [byte >> 4, byte & 15]).map(n => String.fromCharCode(97 + n)).join("");
@@ -11,10 +13,11 @@ const icons = Object.fromEntries([16, 32, 48, 64, 128].map(size => [size, `icons
 const targets = process.argv.slice(2);
 for (const target of targets.length ? targets : ["chrome", "firefox"]) {
   if (!["chrome", "firefox"].includes(target)) throw new Error("Choose chrome or firefox");
-  const destination = path.join(root, "dist", target);
+  const destination = path.join(output, target);
   await mkdir(path.join(destination, "icons"), { recursive: true });
   const manifest = {
-    manifest_version: 3, name: "KeeLocker", version: "0.1.0",
+    manifest_version: 3, name: "KeeLocker", version: release?.split("-")[0] ?? "0.1.0",
+    ...(target === "chrome" && release ? { version_name: release } : {}),
     description: "Fill logins from your unlocked KeeLocker vault on this Mac.",
     permissions: ["activeTab", "scripting", "nativeMessaging", "storage"],
     icons,
