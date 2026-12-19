@@ -98,9 +98,10 @@ use the same comparison.
 
 Create a reviewed tag and a release draft with nonempty notes and an increased
 numeric `CFBundleVersion`. Keep the release as a draft. In Actions, run
-**Release DMG** from the reviewed workflow revision and enter the tag. The workflow
-builds that exact tag, uses publishing scripts from the selected workflow
-revision, signs the DMG and appcast for Sparkle, downloads each uploaded
+**Release DMG** from the reviewed workflow revision. Leave **Tag** blank only
+when the intended release is the sole draft. Otherwise enter its existing tag.
+The workflow builds the selected tag, uses publishing scripts from the reviewed
+workflow revision, signs the DMG and appcast for Sparkle, downloads each uploaded
 asset for comparison, then publishes the draft. The separate Chromium ZIP shares
 the DMG's checksum file and requires manual installation. It stays out of the
 Sparkle feed. A stable release becomes latest only after all four assets are
@@ -116,7 +117,8 @@ across both channels; changing only the marketing version does not trigger an
 update. Release archives and their per-release appcasts remain immutable assets.
 The shared feed can change and is re-signed after every merge.
 
-If an upload fails, rerun the workflow with the same draft/tag. Existing assets
+If an upload fails, start a new run with the original tag. **Re-run jobs** with
+a blank tag stops before checkout to avoid selecting a different draft. Existing assets
 are never overwritten: it downloads the exact uploaded DMG, checks its embedded
 app/version/signatures, and generates the missing feed for those bytes. An uploaded
 Chromium ZIP must match the reproducible build from the tag. Existing checksums

@@ -4,12 +4,14 @@ from pathlib import Path
 import hashlib
 import importlib.util
 import json
+import os
 import plistlib
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 import xml.etree.ElementTree as ET
 import zipfile
@@ -27,6 +29,62 @@ class WorkflowTests(unittest.TestCase):
         trigger = (ROOT / ".github/workflows/release.yml").read_text().split("\njobs:", 1)[0]
         self.assertRegex(trigger, r"(?m)^  workflow_dispatch:")
         self.assertNotRegex(trigger, r"(?m)^  release:")
+
+    def resolve(self, *, pages=None, tag="", refresh=False, attempt=1, error=None):
+        # Run the actual pre-checkout Bash step against fake paginated GitHub responses.
+        workflow = (ROOT / ".github/workflows/release.yml").read_text()
+        self.assertIn("ref: refs/tags/${{ steps.release.outputs.tag }}", workflow)
+        step = workflow.split("id: release\n", 1)[1].split("\n      - name:", 1)[0]
+        script = textwrap.dedent(step.split("run: |\n", 1)[1])
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            gh = directory / "gh"
+            gh.write_text('#!/bin/bash\n'
+                          '[[ "$*" == "api --paginate --slurp repos/test/repo/releases?per_page=100" ]] || exit 2\n'
+                          'touch queried\n'
+                          'printf "%s\\n" "$PAGES"\n')
+            gh.chmod(0o700)
+            env = dict(PATH=temp + os.pathsep + os.environ["PATH"], PAGES=json.dumps(pages),
+                       TAG=tag, REFRESH_CHANNELS=str(refresh).lower(), GITHUB_RUN_ATTEMPT=str(attempt),
+                       GITHUB_REPOSITORY="test/repo", GITHUB_ENV="env", GITHUB_OUTPUT="output")
+            result = subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=temp,
+                                    env=env, capture_output=True, text=True)
+            self.assertEqual((directory / "queried").exists(), pages is not None)
+            if error:
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(error, result.stdout + result.stderr)
+                self.assertFalse((directory / "output").exists())
+                self.assertFalse((directory / "env").exists())
+                return
+            self.assertEqual(result.returncode, 0, result.stderr)
+            output = (directory / "output").read_text()
+            self.assertRegex(output, r"^tag=[^\n]+\n$")
+            selected = output.removeprefix("tag=").strip()
+            self.assertEqual((directory / "env").read_text(), f"RELEASE_TAG={selected}\n")
+            return selected
+
+    def test_only_draft_can_be_on_later_page(self):
+        published = {"draft": False, "prerelease": True, "tag_name": "0.1.0-beta.5"}
+        draft = {"draft": True, "tag_name": "v0.1.0-beta.6"}
+        self.assertEqual(self.resolve(pages=[[published], [draft]]), draft["tag_name"])
+
+    def test_no_draft_or_multiple_drafts_stop_before_checkout(self):
+        self.resolve(pages=[[{"draft": False}]], error="No draft")
+        self.resolve(pages=[[{"draft": True}], [{"draft": True}]], error="Multiple drafts")
+
+    def test_explicit_tag_bypasses_draft_discovery(self):
+        self.assertEqual(self.resolve(tag="0.1.0"), "0.1.0")
+        self.assertEqual(self.resolve(tag="v0.1.0", refresh=True), "v0.1.0")
+        self.assertEqual(self.resolve(tag="0.1.0", attempt=2), "0.1.0")
+
+    def test_retries_cannot_autoselect_another_draft(self):
+        self.resolve(refresh=True, error="published release tag")
+        self.resolve(attempt=2, error="original tag")
+
+    def test_invalid_tags_never_reach_workflow_outputs(self):
+        self.resolve(tag="refs/heads/main", error="Invalid release tag")
+        self.resolve(pages=[[{"draft": True, "tag_name": "0.1.0\nOTHER=value"}]],
+                     error="Invalid release tag")
 
 
 class DraftLookupTests(unittest.TestCase):

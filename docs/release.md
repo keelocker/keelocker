@@ -58,10 +58,15 @@ from a failed build.
 
 After approval, a maintainer creates a tag and a **draft** release for the reviewed
 revision, such as `0.1.0-beta.6`, using the [changelog](../CHANGELOG.md) for notes.
-Keep the release unpublished. Run **Actions → Release DMG → Run workflow** from
-the reviewed workflow revision and supply that tag. The workflow checks out the
-tag, uses publishing scripts from the selected workflow revision, uses the same
-pinned Xcode as CI and builds the universal DMG and Chromium extension from the tag.
+Keep the release unpublished. Open **Actions → Release DMG → Run workflow** on
+the reviewed workflow revision. Leave **Tag** blank to publish the only draft.
+With no drafts or multiple drafts, automatic selection stops before checkout.
+You can always enter the exact tag to select a specific draft. The Git tag must
+already exist. To retry an automatic run, start a new run with the original tag.
+
+The workflow builds the universal DMG and Chromium extension from the selected
+tag using the same pinned Xcode as CI. Publishing scripts come from the reviewed
+workflow revision.
 Packaging sets the initial channel to Beta for prerelease tags and Stable for stable tags.
 It uploads the `.dmg`, `KeeLocker-Chromium-<version>.zip`, `SHA256SUMS.txt` and
 signed `appcast.xml`. The checksum file covers both the DMG and ZIP. The workflow
