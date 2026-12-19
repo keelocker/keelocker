@@ -2,17 +2,18 @@
 IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
 --><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>KeeLocker Updates</title><item>
             <title>0.1.0</title>
-            <pubDate>Fri, 06 Nov 2026 21:33:00 +0000</pubDate>
-            <link>https://github.com/keelocker/keelocker/releases/tag/0.1.0-beta.5</link>
+            <pubDate>Sat, 19 Dec 2026 13:27:00 +0000</pubDate>
+            <link>https://github.com/keelocker/keelocker/releases/tag/0.1.0-beta.6</link>
             <sparkle:channel>beta</sparkle:channel>
-            <sparkle:version>5</sparkle:version>
+            <sparkle:version>6</sparkle:version>
             <sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-            <description sparkle:format="markdown">A new beta build for testing in-app download, installation and restart from beta.4. No application behavior changes.
+            <description sparkle:format="markdown">- Connect Google Chrome or Chromium to an unlocked KeeLocker vault on this Mac. View and copy matching logins or fill a sign-in form without submitting it.
+- Download `KeeLocker-Chromium-0.1.0-beta.6.zip` from the same GitHub release and [load the unpacked extension](https://github.com/keelocker/keelocker#browser-extension). Update the extension manually when updating the app.
 </description>
-            <enclosure url="https://github.com/keelocker/keelocker/releases/download/0.1.0-beta.5/KeeLocker-0.1.0-beta.5-universal.dmg" length="10461113" type="application/octet-stream" sparkle:edSignature="jP2/qzk06ogtrpITJDsnmNfO348jiw6W31cK8DDupApuGTNTsUlakAVDiX9yAHIel96HZAFtC3m248f15BFNBg=="></enclosure>
+            <enclosure url="https://github.com/keelocker/keelocker/releases/download/0.1.0-beta.6/KeeLocker-0.1.0-beta.6-universal.dmg" length="10833645" type="application/octet-stream" sparkle:edSignature="ZFNdbCYBwHUYthiRAnel2BDc6RsHQM4LyRw2VCQUEKP3vR0p65nuilonGeb2Tf1iwQa5QTCipwDDAFsRIhqzDw=="></enclosure>
         </item>
     </channel></rss><!-- sparkle-signatures:
-edSignature: yG8He3GkDtVRuFNZNguEQUFJq6806JHV42a8ipTxbr1VIFi3CGLdhwOS9WYyuvKhE8tn5tckX5mzMXNiSdH8BQ==
-length: 1395
+edSignature: 522CvGn2FWqcNVfz6SYoZU1uOJEmj4taU6t58Y7YGmtRXTkNTs7+1WLsUrzq/XkbKJYjvtbLgCInfCmIzz6UCg==
+length: 1658
 -->
