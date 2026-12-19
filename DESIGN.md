@@ -45,6 +45,8 @@ The default window is 1180 by 760 pt. Sidebar width is 220 to 272 pt, item list 
 
 When the sidebar is hidden, the item list stays at least 336 pt wide so its title clears the window controls and list actions.
 
+With the sidebar visible, the list title and count start 8 pt inside the list column, aligned with the leading edge of its rows.
+
 Sort and add stay 8 pt from the item list's trailing divider as columns resize. Search stays at the trailing edge of the window toolbar.
 
 ## 6. Depth and elevation

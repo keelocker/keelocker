@@ -202,6 +202,8 @@ struct RootView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
+        // Add to the native 4 pt inset to match the list's 8 pt margin.
+        .padding(.leading, columnVisibility == .all ? KeeTheme.Spacing.xSmall : 0)
         .frame(width: listToolbarTitleWidth, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("toolbar.listTitle")
