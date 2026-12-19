@@ -29,6 +29,8 @@ normally. See [Apple's instructions](https://support.apple.com/guide/mac-help/op
 The download includes Apple Silicon and Intel builds in one app and requires
 macOS 14 or newer. Check the release notes for the systems actually tested.
 
+For browser autofill, [install the Chromium extension](#browser-extension).
+
 Use **KeeLocker → Check for Updates…** to download and install a signed update
 from GitHub Releases. The native window shows release notes and download
 progress, then replaces this app and relaunches when you choose to install.
@@ -102,15 +104,32 @@ field-reference expansion, auto-type execution, group icon editing,
 persistent Keychain unlock, cloud sync and hardware keys are not implemented.
 Twofish is outside the tested interoperability matrix.
 
-## Browser extension (development)
+## Browser extension
 
-Chrome, Chromium and Firefox builds are available from the shared `browser-extension`
-sources. Enable **Browser integration** in KeeLocker Settings, connect the
-extension and open a matching login to inspect or copy fields. Choose **Fill**
-to fill an eligible sign-in form without submitting it. The app
-must be running and the connected vault unlocked. This development version uses
-manual extension loading and session-only connections; it is not published in
-browser stores. See [setup and supported forms](docs/browser-integration.md#local-setup-and-synthetic-acceptance).
+The MVP targets **Google Chrome and Chromium on macOS**. Other Chromium-based
+browsers may work if they can find KeeLocker's native messaging host. Install
+the extension manually from GitHub Releases.
+
+1. Open [KeeLocker releases](https://github.com/keelocker/keelocker/releases)
+   and find a release with both the app and the extension. Install the `.dmg`
+   and download `KeeLocker-Chromium-<version>.zip` from the same release.
+2. Unzip the extension and move the folder somewhere permanent. The browser loads
+   the files from that folder, so keep it in place.
+3. Open `chrome://extensions/`, turn on **Developer mode**, click
+   **Load unpacked** and select the folder containing `manifest.json`.
+4. Open KeeLocker, unlock your vault and turn on **Settings → Enable browser integration**.
+5. In your browser, open **Extensions → KeeLocker → Connect to KeeLocker**. Compare
+   the two codes. Only if they match, select your vault in KeeLocker and click **Connect**.
+
+On an HTTPS site, open the extension to see logins whose **Website** matches
+the site's scheme, host and port. Select a login to view or copy fields, even
+without a form. Choose **Fill** on a supported sign-in form to fill it without
+submitting. Keep KeeLocker running and the vault unlocked. After quitting
+KeeLocker, repeat steps 4 and 5.
+
+**Extension updates are manual.** When you update KeeLocker, download the matching ZIP,
+replace the contents of the same extension folder and click **Reload** on the
+KeeLocker card at `chrome://extensions/`. Refresh any open sign-in pages.
 
 ## Safe save and limitations
 

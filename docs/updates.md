@@ -100,9 +100,11 @@ Create a reviewed tag and a release draft with nonempty notes and an increased
 numeric `CFBundleVersion`. Keep the release as a draft. In Actions, run
 **Release DMG** from the reviewed workflow revision and enter the tag. The workflow
 builds that exact tag, uses publishing scripts from the selected workflow
-revision, signs and verifies its assets, downloads each uploaded
-asset for comparison, then publishes the draft. A stable release becomes latest
-only after all three assets are ready; a beta remains a prerelease. A beta tag
+revision, signs the DMG and appcast for Sparkle, downloads each uploaded
+asset for comparison, then publishes the draft. The separate Chromium ZIP shares
+the DMG's checksum file and requires manual installation. It stays out of the
+Sparkle feed. A stable release becomes latest only after all four assets are
+ready. A beta remains a prerelease. A beta tag
 must have the prerelease checkbox enabled, and a stable tag must not.
 
 After release publication and asset readback, the publisher commits the signed
@@ -116,8 +118,9 @@ The shared feed can change and is re-signed after every merge.
 
 If an upload fails, rerun the workflow with the same draft/tag. Existing assets
 are never overwritten: it downloads the exact uploaded DMG, checks its embedded
-app/version/signatures, and generates the missing feed for those bytes. Existing
-checksums and feeds are verified before reuse. Unexpected/incomplete asset records,
+app/version/signatures, and generates the missing feed for those bytes. An uploaded
+Chromium ZIP must match the reproducible build from the tag. Existing checksums
+and feeds are verified before reuse. Unexpected/incomplete asset records,
 changed notes, another build number or a signature mismatch stop publication for
 maintainer inspection. Do not manually publish a partially prepared draft.
 

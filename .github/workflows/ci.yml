@@ -116,7 +116,7 @@ jobs:
         run: xcodebuild -version
       - name: Validate update release metadata
         run: python3 scripts/test-update-feed.py
-      - name: Draft publication and interrupted-upload regressions
+      - name: Chromium ZIP packaging, draft publication and interrupted uploads
         run: python3 scripts/test-release-publication.py
       - name: Update channel feed regressions
         run: python3 scripts/test-update-channels.py

@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parent.parent
@@ -60,6 +61,29 @@ def checksum(archive):
     return f"{digest.hexdigest()}  {archive.name}\n"
 
 
+def verify_extension(archive, app, label):
+    identity = json.loads((app / "Contents/Resources/browser-identity.json").read_bytes())
+    with zipfile.ZipFile(archive) as bundle:
+        manifest = json.loads(bundle.read("manifest.json"))
+        if (manifest.get("manifest_version") != 3
+                or manifest.get("version") != label.split("-")[0]
+                or manifest.get("version_name") != label
+                or manifest.get("background", {}).get("service_worker") != "background.js"):
+            raise ValueError("Expected a Chromium extension for this release")
+        if not manifest.get("key") or manifest["key"] != identity["chromePublicKey"]:
+            raise ValueError("Chromium extension identity differs from the app in the DMG")
+        required = {"background.js", "content.js", "popup.html", "popup.css", "popup.js",
+                    "connect.html", "connect.css", "connect.js", *manifest["icons"].values()}
+        files = {entry.filename for entry in bundle.infolist() if entry.file_size}
+        if not required.issubset(files):
+            raise ValueError("Incomplete Chromium extension ZIP")
+        host = json.dumps(identity["nativeHost"]).encode()
+        if not bundle.read("background.js").startswith(b"globalThis.KEELOCKER_HOST = " + host + b";"):
+            raise ValueError("Chromium native host differs from the app in the DMG")
+        if bundle.testzip() is not None:
+            raise ValueError("Corrupt Chromium extension ZIP")
+
+
 def require_same_draft(initial, current):
     for key in ("id", "tag_name", "body", "prerelease", "target_commitish"):
         if current[key] != initial[key]:
@@ -72,10 +96,13 @@ def publish(release_dir, tools, tag):
     repository = feed.REPOSITORY
     endpoint = release_endpoint(repository, tag)
     initial = gh_json("api", endpoint)
+    if initial["tag_name"] != tag:
+        raise ValueError("Draft tag differs from the requested release")
     built_info = plistlib.loads((release_dir / "KeeLocker.app/Contents/Info.plist").read_bytes())
     label = feed.validate_release(built_info, initial, repository)
     archive_name = f"KeeLocker-{label}-universal.dmg"
-    allowed = {archive_name, "SHA256SUMS.txt", "appcast.xml"}
+    extension = release_dir / f"KeeLocker-Chromium-{label}.zip"
+    allowed = {archive_name, extension.name, "SHA256SUMS.txt", "appcast.xml"}
     existing = asset_names(initial)
     if existing - allowed:
         raise ValueError("Unexpected draft assets; use a dedicated KeeLocker release draft")
@@ -117,6 +144,7 @@ def publish(release_dir, tools, tag):
                 raise ValueError("Unexpected app bundle identity")
             if info["CFBundleVersion"] != built_info["CFBundleVersion"]:
                 raise ValueError("Existing archive has another build number; use a new tag")
+            verify_extension(extension, app, label)
             subprocess.run(["lipo", str(app / "Contents/MacOS/KeeLocker"),
                             "-verify_arch", "arm64", "x86_64"], check=True)
             subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
@@ -125,11 +153,11 @@ def publish(release_dir, tools, tag):
             subprocess.run(["hdiutil", "detach", str(mount)], check=True, stdout=subprocess.DEVNULL)
 
         sums = verified / "SHA256SUMS.txt"
-        expected_sum = checksum(archive)
+        expected_sum = checksum(archive) + checksum(extension)
         if sums.name in existing:
             download(sums.name, verified)
             if sums.read_text() != expected_sum:
-                raise ValueError("Uploaded checksum does not match the uploaded DMG")
+                raise ValueError("Uploaded checksums do not match the DMG and Chromium ZIP")
         else:
             sums.write_text(expected_sum)
 
@@ -151,7 +179,7 @@ def publish(release_dir, tools, tag):
         prepared_channels = channels.prepare(directory, tools, generated_feed, gh_json, feed)
 
         # Read back each asset. A successful upload alone is not verification.
-        for file in (archive, sums, generated_feed):
+        for file in (extension, archive, sums, generated_feed):
             if file.name not in existing:
                 upload(file)
             readback = directory / ("readback-" + file.name)

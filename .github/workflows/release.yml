@@ -25,7 +25,7 @@ defaults:
 
 jobs:
   dmg:
-    name: Universal macOS DMG
+    name: Universal macOS DMG and Chromium extension
     runs-on: macos-26
     timeout-minutes: 45
     permissions:
@@ -72,6 +72,9 @@ jobs:
       - name: Build and inspect universal DMG
         if: ${{ !inputs.refresh_channels }}
         run: bash scripts/release.sh build
+      - name: Package Chromium extension from the release tag
+        if: ${{ !inputs.refresh_channels }}
+        run: python3 browser-extension/package-chrome.py --output "$KEELOCKER_RELEASE_OUTPUT" --label "$KEELOCKER_RELEASE_LABEL"
       - name: Resolve pinned Sparkle tools for channel refresh
         if: ${{ inputs.refresh_channels }}
         run: xcodebuild -resolvePackageDependencies -project KeeLocker.xcodeproj -scheme KeeLocker -derivedDataPath "$KEELOCKER_RELEASE_OUTPUT/DerivedData"

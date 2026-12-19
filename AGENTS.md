@@ -8,7 +8,6 @@
 - Preserve the existing native macOS design. Change layout, colors, typography or toolbar structure only when the task explicitly calls for it; follow [DESIGN.md](DESIGN.md) for UI work.
 - Keep the boundary `SwiftUI → VaultStore → VaultRepository`. Confine Rust DTOs and UniFFI calls to `KeeLocker/Data/Rust`; give views application models and capabilities rather than concrete repository checks.
 - Keep app updates in `KeeLocker/Updates` using pinned Sparkle. Require signed HTTPS feeds and archives with the embedded public key; keep private keys in Keychain/CI secrets. Persist Stable/Beta selection, filter through Sparkle channels and retain both lanes in the signed `updates` branch feed. Increase builds across lanes. Route restarts through normal Quit guards. Publish drafts only after asset readback, then publish the channel feed; resume from exact uploaded archives. Preserve inside-out signing and the approved library-validation exception for ad-hoc distribution; follow [updates](docs/updates.md).
-- Keep browser code in `browser-extension`, the shared Swift protocol/native host in `packages/browser-bridge`, and app authorization/registration in `KeeLocker/Browser`. Register Chrome, Chromium and Firefox in their own native-host directories. Route browser reads through the chosen `VaultStore`; require confirmed session-only pairing to an unlocked vault, exact website origins and one-use session/revision-bound selections. Preserve standard field protection flags on both Rust projections, skip protected websites and mask protected metadata. List matching metadata without requiring a form; reveal protected card fields one at a time and copy through native clipboard ownership. Bind filling to the username/password step and return only the complete username for username-only fill requests. Keep vault keys out of the browser and host; follow [browser integration](docs/browser-integration.md) for transport, lifecycle and packaging changes.
 - Use the existing `keepass` library for KDBX parsing, encryption and KDFs. Preserve the workspace's vendored patch; read its rationale before changing or replacing it.
 - Keep file/crypto work off the main thread. Bind asynchronous results and delayed dialogs to their originating session; cancellation alone does not stop a Rust call. Verify the opened vault descriptor matches the captured canonical path before and after reading. Admit one open per canonical path across adapters, coalesce waiting retries and release admission only after late-session cleanup.
 - Use synthetic vaults and temporary copies for tests and manual checks. Keep real passwords, key files, decrypted data and user vaults out of logs, preferences, fixtures and commits. The remembered vault path is the intended preferences exception.
@@ -40,9 +39,6 @@ bash scripts/release.sh preflight
 python3 scripts/test-update-feed.py
 python3 scripts/test-release-publication.py
 python3 scripts/test-update-channels.py
-node browser-extension/build.mjs
-node --test browser-extension/tests/background.test.mjs browser-extension/tests/connect.test.mjs
-swift test --package-path packages/browser-bridge --scratch-path /tmp/keelocker-browser-bridge-build
 xcodebuild -project KeeLocker.xcodeproj -scheme KeeLocker -destination 'platform=macOS,arch=arm64' -derivedDataPath /tmp/keelocker-derived build
 xcodebuild -project KeeLocker.xcodeproj -scheme KeeLocker -destination 'platform=macOS,arch=arm64' -derivedDataPath /tmp/keelocker-derived -only-testing:KeeLockerTests test
 ```
@@ -62,7 +58,7 @@ Read the relevant topic before modifying its code; there is no need to load the 
 | Add or regenerate synthetic vault fixtures | [Fixture provenance](KeeLockerTests/Fixtures/README.md) |
 | Change UI deliberately | [DESIGN.md](DESIGN.md), existing views and UI tests |
 | Change Touch ID, cached key material or authentication lifetime | [Session Quick Unlock](docs/touch-id.md), [QuickUnlockTests.swift](KeeLockerTests/QuickUnlockTests.swift) |
-| Change browser extension, Native Messaging, pairing or website matching | [Browser integration](docs/browser-integration.md), [BrowserIntegrationTests.swift](KeeLockerTests/BrowserIntegrationTests.swift) |
+| Change browser integration or extension | [browser-extension/AGENTS.md](browser-extension/AGENTS.md) |
 | Change dependencies, license notices or contribution/security policy | [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [notice provenance](licenses/README.md), development guide |
 | Build a release DMG, publish assets or verify installation | [Release procedure](docs/release.md), [release workflow](.github/workflows/release.yml) |
 | Change update UI, signing, feed publication or restart | [App updates](docs/updates.md), [AppUpdateTests.swift](KeeLockerTests/AppUpdateTests.swift) |

@@ -1,6 +1,11 @@
 # Changelog
 
-## 0.1.0-beta.5, build 5 (unreleased candidate)
+## 0.1.0-beta.6, build 6 (unreleased candidate)
+
+- Connect Google Chrome or Chromium to an unlocked KeeLocker vault on this Mac. View and copy matching logins or fill a sign-in form without submitting it.
+- Download `KeeLocker-Chromium-0.1.0-beta.6.zip` from the same GitHub release and [load the unpacked extension](https://github.com/keelocker/keelocker#browser-extension). Update the extension manually when updating the app.
+
+## 0.1.0-beta.5, build 5
 
 - A new beta build for testing in-app download, installation and restart from beta.4. No application behavior changes.
 

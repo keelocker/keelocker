@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+import zipfile
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -51,6 +52,17 @@ class DraftLookupTests(unittest.TestCase):
 
 
 class PublicationTests(unittest.TestCase):
+    @staticmethod
+    def build_extension(output, label):
+        subprocess.run([sys.executable, str(ROOT / "browser-extension/package-chrome.py"),
+                        "--output", str(output), "--label", label], check=True)
+        return output / f"KeeLocker-Chromium-{label}.zip"
+
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as staging:
+            cls.extension = cls.build_extension(Path(staging), "0.1.0").read_bytes()
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
@@ -61,6 +73,9 @@ class PublicationTests(unittest.TestCase):
                      "CFBundleIdentifier": "com.keelocker.desktop"}
         (self.local / "KeeLocker.app/Contents/Info.plist").write_bytes(plistlib.dumps(self.info))
         self.name = "KeeLocker-0.1.0-universal.dmg"
+        self.zip_name = "KeeLocker-Chromium-0.1.0.zip"
+        (self.local / self.zip_name).write_bytes(self.extension)
+        self.identity = json.loads((ROOT / "browser-extension/identity.json").read_bytes())
         (self.local / self.name).write_bytes(b"new rebuild differs from previously uploaded archive")
         self.remote = {}
         self.release = {"id": 42, "tag_name": "v0.1.0", "draft": True, "prerelease": False,
@@ -97,18 +112,21 @@ class PublicationTests(unittest.TestCase):
                     raise AssertionError("Attempted to overwrite an existing asset")
                 self.remote[file.name] = file.read_bytes()
             elif command[2] == "edit":
-                if set(self.remote) != {self.name, "SHA256SUMS.txt", "appcast.xml"}:
+                if set(self.remote) != {self.name, self.zip_name, "SHA256SUMS.txt", "appcast.xml"}:
                     raise AssertionError("Published incomplete release")
                 self.release["draft"] = False
         elif command[0] == "hdiutil" and command[1] == "attach":
             mount = Path(command[command.index("-mountpoint") + 1])
-            (mount / "KeeLocker.app/Contents").mkdir(parents=True)
+            resources = mount / "KeeLocker.app/Contents/Resources"
+            resources.mkdir(parents=True)
+            (resources / "browser-identity.json").write_text(json.dumps(self.identity))
             (mount / "KeeLocker.app/Contents/Info.plist").write_bytes(plistlib.dumps(self.info))
         elif command[0] == "ditto":
             shutil.copytree(command[1], command[2])
         return subprocess.CompletedProcess(command, 0)
 
     def generate(self, directory, tools, event):
+        self.assertFalse(list(directory.glob("*.zip")))
         archive = directory / self.name
         self.generated_archives.append(archive.read_bytes())
         (directory / "appcast.xml").write_bytes(b"synthetic signed feed")
@@ -129,8 +147,66 @@ class PublicationTests(unittest.TestCase):
         edits = [i for i, call in enumerate(self.calls) if call[:3] == ("gh", "release", "edit")]
         downloads = [i for i, call in enumerate(self.calls) if call[:3] == ("gh", "release", "download")]
         self.assertEqual(len(edits), 1)
-        self.assertEqual(len(downloads), 3)
+        self.assertEqual(len(downloads), 4)
         self.assertGreater(edits[0], max(downloads))
+        expected = "".join(f"{hashlib.sha256(self.remote[name]).hexdigest()}  {name}\n"
+                           for name in (self.name, self.zip_name))
+        self.assertEqual(self.remote["SHA256SUMS.txt"], expected.encode())
+
+    def test_chrome_zip_is_reproducible_with_manifest_at_root(self):
+        archive = self.build_extension(self.directory, "1.2.3-beta.4")
+        other = self.build_extension(self.local, "1.2.3-beta.4")
+        self.assertEqual(archive.read_bytes(), other.read_bytes())
+        with zipfile.ZipFile(archive) as bundle:
+            manifest = json.loads(bundle.read("manifest.json"))
+            self.assertEqual(manifest["version"], "1.2.3")
+            self.assertEqual(manifest["version_name"], "1.2.3-beta.4")
+            self.assertNotIn("browser_specific_settings", manifest)
+            self.assertEqual(manifest["key"], self.identity["chromePublicKey"])
+            self.assertIn(self.identity["nativeHost"].encode(), bundle.read("background.js"))
+            for name in [manifest["action"]["default_popup"], "popup.js", "popup.css",
+                         "connect.html", "connect.js", "connect.css", "content.js",
+                         *manifest["icons"].values()]:
+                self.assertTrue(bundle.read(name))
+
+    def test_wrong_extension_identity_blocks_upload(self):
+        self.identity["chromePublicKey"] = "different"
+        with self.assertRaisesRegex(ValueError, "identity"):
+            self.publish()
+        self.assertTrue(self.release["draft"])
+        self.assertFalse(self.remote)
+
+    def test_wrong_native_host_blocks_upload(self):
+        self.identity["nativeHost"] = "different"
+        with self.assertRaisesRegex(ValueError, "native host"):
+            self.publish()
+        self.assertFalse(self.remote)
+
+    def test_incomplete_zip_blocks_upload(self):
+        archive = self.local / self.zip_name
+        with zipfile.ZipFile(archive) as bundle:
+            manifest = bundle.read("manifest.json")
+        with zipfile.ZipFile(archive, "w") as bundle:
+            bundle.writestr("manifest.json", manifest)
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            self.publish()
+        self.assertFalse(self.remote)
+
+    def test_mismatched_existing_zip_stops_before_further_uploads(self):
+        self.remote[self.zip_name] = b"another build"
+        with self.assertRaisesRegex(ValueError, "differs from verified content"):
+            self.publish()
+        self.assertEqual(self.remote, {self.zip_name: b"another build"})
+        self.assertTrue(self.release["draft"])
+
+    def test_dmg_upload_failure_reuses_verified_zip(self):
+        self.fail_upload = self.name
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.publish()
+        self.assertEqual(self.remote, {self.zip_name: self.extension})
+        self.fail_upload = None
+        self.publish()
+        self.assertFalse(self.release["draft"])
 
     def test_feed_upload_failure_keeps_draft_and_rerun_uses_exact_existing_archive(self):
         self.fail_upload = "appcast.xml"
@@ -149,7 +225,7 @@ class PublicationTests(unittest.TestCase):
         self.fail_upload = "SHA256SUMS.txt"
         with self.assertRaises(subprocess.CalledProcessError):
             self.publish()
-        self.assertEqual(set(self.remote), {self.name})
+        self.assertEqual(set(self.remote), {self.name, self.zip_name})
         self.fail_upload = None
         self.publish()
         self.assertFalse(self.release["draft"])
@@ -157,6 +233,7 @@ class PublicationTests(unittest.TestCase):
     def test_prerelease_is_published_without_replacing_latest(self):
         old_name = self.name
         self.name = "KeeLocker-0.1.0-beta.3-universal.dmg"
+        self.zip_name = self.build_extension(self.local, "0.1.0-beta.3").name
         (self.local / old_name).rename(self.local / self.name)
         self.release.update(tag_name="0.1.0-beta.3", prerelease=True)
         self.publish()
@@ -176,7 +253,9 @@ class PublicationTests(unittest.TestCase):
     def test_an_existing_complete_feed_is_verified_and_reused(self):
         self.remote[self.name] = b"existing archive"
         digest = hashlib.sha256(self.remote[self.name]).hexdigest()
-        self.remote["SHA256SUMS.txt"] = f"{digest}  {self.name}\n".encode()
+        self.remote[self.zip_name] = self.extension
+        self.remote["SHA256SUMS.txt"] = (f"{digest}  {self.name}\n" +
+                                         publication.checksum(self.local / self.zip_name)).encode()
         self.remote["appcast.xml"] = b"existing signed feed"
         self.publish()
         self.assertEqual(self.remote["appcast.xml"], b"existing signed feed")

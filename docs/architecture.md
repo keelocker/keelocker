@@ -31,7 +31,7 @@ existing application termination guards. See [updates](updates.md).
 
 ## Browser integration boundary
 
-The browser extension and macOS app share this repository and release independently.
+The Chromium extension and macOS app ship as separate downloads from the same release tag.
 `browser-extension` owns the Chrome/Firefox UI, document detection and filling;
 `packages/browser-bridge` owns the versioned Swift message contract and stdio
 native host; `KeeLocker/Browser` owns local IPC, browser registration and user

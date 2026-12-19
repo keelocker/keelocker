@@ -3,9 +3,11 @@
 ## Decision and scope
 
 Keep the native macOS app, protocol/native host and browser extension in this
-repository with separate build and release artifacts. Chrome and Firefox share
-extension sources. The extension is a read-only client of the running KeeLocker
-session; only the app owns repositories, vault credentials, KDBX parsing and saves.
+repository with separate build and release artifacts. The MVP targets
+[Google Chrome and Chromium on macOS](../README.md#browser-extension). Firefox
+remains a development target and shares the same sources. The extension is a
+read-only client of the running KeeLocker session. Only the app owns repositories,
+vault credentials, KDBX parsing and saves.
 There is no cloud service or HTTP/WebSocket listener in the application bridge.
 
 The popup lists saved logins for the current site even when no form is visible.
@@ -31,7 +33,7 @@ KeeLocker/Browser/BrowserIntegration → chosen VaultStore
 | Location | Owns |
 | --- | --- |
 | `browser-extension/src` | Autofill popup, dedicated compact connection window, trusted extension message routing, tab/document validation and DOM filling. |
-| `browser-extension/build.mjs`, `identity.json` | Browser-specific manifests and development extension identity. The Chrome public key is public identity material, not a signing secret. |
+| `browser-extension/build.mjs`, `identity.json` | Browser-specific manifests and unpacked extension identity. The Chrome public key is public identity material, not a signing secret. |
 | `browser-extension/src/icons` | PNG exports of [the shared KeeLocker app icon](../assets/branding/keelocker-app-icon.png) with the fingerprint enlarged for the toolbar, extensions manager and popup. |
 | `packages/browser-bridge` | Dependency-free Swift package: Codable messages, origin normalization, bounded framing and native host. The app links the library statically; the CLI executable is bundled in `Contents/Helpers`. |
 | `KeeLocker/Browser` | Socket listener, native host registration, pairing approval, connection revocation and one-time entry selections. |
@@ -55,8 +57,9 @@ Each browser has its own native-host directory under `Library/Application Suppor
 `Google/Chrome/NativeMessagingHosts`, `Chromium/NativeMessagingHosts` and
 `Mozilla/NativeMessagingHosts`. Chrome and Chromium use identical allowlisted
 extension origins and the same extension build, but neither browser reads the
-other's host registration. Other Chromium-based products need their own explicit
-registration; shared extension APIs alone do not establish native-host support.
+other's host registration. Other Chromium-based browsers may reuse one of these
+registrations or require their own. Verify native pairing and filling separately
+before claiming support for another browser.
 
 Each browser installation/profile generates a random 256-bit token in extension
 local storage. The native connection dialog displays its eight-character prefix,
@@ -289,12 +292,15 @@ framework. Release checks admit only Sparkle's reviewed binaries and the browser
 helper, validate the helper's architectures/deployment/system dependencies,
 and sign nested code before signing the application. Preserve Sparkle's existing
 feed validation, entitlements and channel publication contract when changing
-browser packaging; see [app updates](updates.md). Extension packages release separately.
-Public distribution needs Chrome Web Store publication and Firefox signing/AMO
-review; the checked-in identity is for local development. Before publishing,
-maintainers must reconcile the assigned store IDs/public key with the registered
-host allowlists and test a fresh installation of the specific artifacts. No store
-accounts or credentials are needed for local development.
+browser packaging; see [app updates](updates.md).
+
+The [release workflow](release.md#github-release-assets) builds the Chromium
+ZIP in a clean directory with `browser-extension/package-chrome.py`. It places
+`manifest.json` at the archive root and retains the checked-in public key so
+an unpacked install has the ID registered by the app. Users install and update
+the ZIP manually. Before future store distribution, reconcile assigned store
+IDs and keys with the host allowlists and verify a fresh installation. Firefox
+distribution also requires signing and AMO review.
 
 Rollback consists of disabling integration and removing the extension. No vault
 schema migration or file rewrite is involved. Do not publish browser builds as
