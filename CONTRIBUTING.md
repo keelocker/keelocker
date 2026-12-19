@@ -5,6 +5,45 @@ or submit a focused pull request with its behavior, regression evidence and
 remaining limitations. Report vulnerabilities through [SECURITY.md](SECURITY.md),
 not a public issue containing exploit details or secrets.
 
+## Task tracking
+
+Use GitHub Issues for public reports and proposals. Use [Backlog.md](https://github.com/MrLesk/Backlog.md)
+for planned work that spans multiple steps or sessions. Link the issue in the
+task and describe the intended outcome and testable acceptance criteria.
+Small standalone fixes can skip the board. Keep secrets, real vault data and
+private vulnerability details out of all task fields.
+
+Tracking is optional for building and testing. Install the CLI with
+`npm install -g backlog.md` if needed. Run these commands from the repository
+root using the existing `backlog/config.yml`. Skip `backlog init` on a clone.
+
+```sh
+backlog task list --ready --plain
+backlog board view
+```
+
+Use the CLI or MCP to create and update tasks. For example, in a fresh backlog
+the first task is usually `TASK-1`. Use the ID printed by the create command.
+
+```sh
+backlog task create "Check the unlock screen" -l ui,tests --ac "Keyboard focus starts in the password field"
+backlog task view TASK-1 --plain
+backlog task edit TASK-1 -s "In Progress"
+```
+
+Move a task from **To Do** to **In Progress** when starting work. Check off
+verified criteria and move it to **In Review** when ready for review. Use
+**Done** once review is complete and all criteria pass.
+
+Backlog checks recent local branches. Remote operations and automatic commits
+are disabled. Coordinate task ownership across worktrees and check for duplicate
+IDs before merging. Include relevant task files in the change.
+
+Codex and Claude Code use the project MCP settings in `.codex/config.toml`
+and `.mcp.json`. Both launch `backlog mcp start` from the project root and need
+`backlog` on PATH. Open a new session in the trusted project and approve the
+server if prompted.
+
 ## Branches and commits
 
 Name work branches `<type>/<short-kebab-case-description>`, for example

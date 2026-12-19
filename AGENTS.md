@@ -25,6 +25,12 @@
 - Prepare Touch ID automatically after a successful password unlock when supported; skip unavailable hardware and preserve password access on enrollment failure. Keep it session-only: encrypted normalized key material in RAM, biometric Secure Enclave recovery, and cache clearing on Quit. Bind enrollment/reopen to the opened canonical path; capture an enrollment revision before password load, reserve before key export, and invalidate only the failing session's registration. Match the opened vault's immutable canonical identity and recheck the registration after biometric KDBX open; close mismatched or revoked sessions. Keep native authentication behind the injected Quick Unlock service; cancel, finish and generation-check every request.
 - Update this file and the relevant topic document in the same change when boundaries, commands or invariants change. Dependency versions belong in manifests; verification results belong in the change report.
 
+## Task tracking
+
+- Use [Backlog.md](CONTRIBUTING.md#task-tracking) for planned or multi-session work. Small standalone fixes can skip tracking.
+- Search for an existing task before creating one. Use the `backlog` MCP server or CLI for task changes. Read the selected task and dependencies before starting.
+- Keep status and acceptance criteria current. Record remaining work at handoff. Treat task files as public and follow [SECURITY.md](SECURITY.md) for sensitive reports.
+
 ## Commands
 
 Run from the repository root. Build and Swift tests require the macOS/Xcode/Rust setup described in [README.md](README.md#build). These commands write build artifacts, not user vaults. Apply any host-required command wrapper, such as RTK.
