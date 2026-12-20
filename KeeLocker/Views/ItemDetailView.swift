@@ -51,6 +51,12 @@ struct ItemDetailView: View {
         isEditing ? draft.item : item
     }
 
+    private var displayedPassword: String {
+        guard !presentedItem.isRedacted else { return "••••••••••••••••••••" }
+        if presentedItem.password.isEmpty { return "No password" }
+        return showsPassword ? presentedItem.password : "••••••••••••••••••••"
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
@@ -67,6 +73,9 @@ struct ItemDetailView: View {
         }
         .background(KeeTheme.canvas)
         .onAppear { if isNew { titleHasFocus = true } }
+        .onChange(of: item.oneTimePassword?.code) {
+            if copiedValue == .oneTimePassword { copiedValue = nil }
+        }
         .onDisappear {
             invalidateIconImport()
             draft = ItemEditingDraft()
@@ -219,6 +228,7 @@ struct ItemDetailView: View {
             DetailActionButton(title: "Edit", iconName: "pencil", size: .header, precedesDivider: true) {
                 guard onBeginEditing?() ?? true else { return }
                 showsPassword = false
+                copiedValue = nil
                 draft = ItemEditingDraft(item)
                 isEditing = true
                 hasDraft = true
@@ -278,19 +288,23 @@ struct ItemDetailView: View {
                     CredentialRow(
                         label: "Password",
                         iconName: "key",
-                        value: showsPassword ? presentedItem.password : "••••••••••••••••••••",
-                        usesMonospacedFont: true,
+                        value: displayedPassword,
+                        usesMonospacedFont: !presentedItem.password.isEmpty || presentedItem.isRedacted,
                         onActivate: copyPassword
                     ) {
                         HStack(spacing: 0) {
-                            DetailActionButton(title: showsPassword ? "Hide password" : "Show password", iconName: showsPassword ? "eye.slash" : "eye", precedesDivider: true) {
+                            DetailActionButton(
+                                title: showsPassword ? "Hide password" : "Show password",
+                                iconName: showsPassword ? "eye.slash" : "eye",
+                                precedesDivider: true
+                            ) {
                                 showsPassword.toggle()
                             }
                             CopyButton(title: "Copy password", copied: copiedValue == .password, action: copyPassword)
                         }
                         .modifier(DetailActionOutline())
                     }
-                    .disabled(presentedItem.password.isEmpty)
+                    .disabled(presentedItem.isRedacted || presentedItem.password.isEmpty)
                     PanelDivider()
                     CredentialRow(
                         label: "Website",
@@ -344,6 +358,7 @@ struct ItemDetailView: View {
                             CopyButton(title: "Copy \(field.name)", copied: copiedValue == .customField(field.id)) {
                                 copy(field.value, as: .customField(field.id))
                             }
+                            .disabled(field.value.isEmpty)
                             .modifier(DetailActionOutline())
                         }
 
@@ -488,6 +503,11 @@ private struct DetailSection<Content: View>: View {
     let title: String
     @ViewBuilder let content: () -> Content
 
+    init(title: String, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.content = content
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             Text(title)
@@ -577,16 +597,30 @@ private struct EditableCredentialRow: View {
                 Group {
                     if isSecure {
                         // Keep one field editor across focus changes. The mask never enters the draft.
-                        let visible = passwordFocused && activity != .inactive
+                        let visible = passwordFocused && activity == .key
                         let placeholder = !visible && !text.isEmpty ? "••••••••••••••••••••" : prompt
-                        TextField(prompt, text: visible ? $text : .constant(""), prompt: Text(placeholder))
+                        let editor = TextField(prompt, text: visible ? $text : .constant(""), prompt: Text(placeholder))
                             .focused($passwordFocused)
+                            .textContentType(.password)
                             .autocorrectionDisabled()
                             .privacySensitive()
                             .accessibilityIdentifier("entry.password")
-                            .onChange(of: activity) { _, state in
-                                if state == .inactive { passwordFocused = false }
+                            .onKeyPress(.space, phases: [.down, .repeat]) { key in
+                                // Bypass macOS double-space substitution only for literal spaces.
+                                guard visible, key.modifiers.isDisjoint(with: [.command, .control, .option]),
+                                      let editor = NSApp.keyWindow?.firstResponder as? NSTextView,
+                                      !editor.hasMarkedText() else { return .ignored }
+                                editor.insertText(" ", replacementRange: editor.selectedRange())
+                                return .handled
                             }
+                            .onChange(of: activity) { _, state in
+                                if state != .key { passwordFocused = false }
+                            }
+                        if #available(macOS 15, *) {
+                            editor.writingToolsBehavior(.disabled)
+                        } else {
+                            editor
+                        }
                     } else {
                         TextField(prompt, text: $text)
                             .accessibilityLabel(label)

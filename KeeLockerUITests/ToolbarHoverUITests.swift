@@ -377,6 +377,36 @@ final class ToolbarHoverUITests: XCTestCase {
         }
     }
 
+    func testPasswordDraftPreservesLiteralInputAndClearsEmptyActions() {
+        useASCIIKeyboard()
+        let app = XCUIApplication()
+        app.launchArguments = ["--disable-updates", "--demo-vault", "--ignore-last-vault", "-appearance", "dark"]
+        app.launch()
+        defer { app.terminate() }
+        app.activate()
+        let edit = app.buttons["Edit"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.click()
+        let password = app.textFields["entry.password"]
+        password.click()
+        password.typeKey("a", modifierFlags: .command)
+        let literal = "  Test  a  b--'42'  "
+        password.typeText(literal)
+        XCTAssertEqual(password.value as? String, literal)
+        app.buttons["Save"].click()
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.click()
+        password.click()
+        XCTAssertEqual(password.value as? String, literal)
+        password.typeKey("a", modifierFlags: .command)
+        password.typeKey(.delete, modifierFlags: [])
+        app.buttons["Save"].click()
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["No password"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["Copy password"].isEnabled)
+        XCTAssertFalse(app.buttons["Show password"].isEnabled)
+    }
+
     func testEntryIconPickerSearchSaveAndCancel() {
         useASCIIKeyboard()
         let app = XCUIApplication()
@@ -525,10 +555,18 @@ final class ToolbarHoverUITests: XCTestCase {
         return String(decoding: bytes, as: UTF8.self)
     }
 
-    func testOpenRealVaultRetrySearchAndLock() {
+    func testOpenRealVaultRetrySearchAndLock() throws {
         useASCIIKeyboard()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("KeeLockerTests/Fixtures/interop.kdbx")
+        let copy = directory.appendingPathComponent("interop.kdbx")
+        try FileManager.default.copyItem(at: fixture, to: copy)
         let app = XCUIApplication()
-        app.launchArguments = ["--disable-updates", "--ignore-last-vault", "--disable-touch-id"]
+        app.launchArguments = ["--disable-updates", "--ignore-last-vault", "--disable-touch-id",
+                               "-automaticallyDownloadWebsiteIcons", "NO"]
         app.launch()
         app.activate()
         defer { app.terminate() }
@@ -541,11 +579,9 @@ final class ToolbarHoverUITests: XCTestCase {
         app.typeKey("g", modifierFlags: [.command, .shift])
         let pathField = app.textFields["PathTextField"]
         XCTAssertTrue(pathField.waitForExistence(timeout: 3))
-        let path = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("KeeLockerTests/Fixtures/interop.kdbx").path
         pathField.click()
         app.typeKey("a", modifierFlags: .command)
-        pathField.typeText(path)
+        pathField.typeText(copy.path)
         app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(choose.waitForExistence(timeout: 3))
         choose.click()
