@@ -14,6 +14,7 @@ struct ItemDetailView: View {
     let customIcons: [VaultCustomIcon]
     @State private var draft: ItemEditingDraft
     @State private var isEditing = false
+    @State private var headerWidth: CGFloat = 0
     @State private var showsPassword = false
     @State private var copiedValue: CopiedValue?
     @State private var copyFeedbackToken = UUID()
@@ -54,8 +55,6 @@ struct ItemDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 detailHeader
-                actionBar
-                    .padding(.top, 24)
 
                 detailContent
                     .padding(.top, 34)
@@ -106,6 +105,23 @@ struct ItemDetailView: View {
     }
 
     private var detailHeader: some View {
+        let compact = headerWidth < 340
+        let layout = compact
+            ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 12))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+        return layout {
+            entryIdentity
+                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 0) {
+                headerButtons
+            }
+            .modifier(DetailActionOutline())
+            .fixedSize()
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { headerWidth = $0 }
+    }
+
+    private var entryIdentity: some View {
         HStack(alignment: .top, spacing: 18) {
             if isEditing {
                 Button { showsIconPicker = true } label: {
@@ -164,98 +180,59 @@ struct ItemDetailView: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             }
-
-            Spacer(minLength: 12)
-
-            Button {
-                if isEditing {
-                    draft.item.isFavorite.toggle()
-                } else {
-                    item.isFavorite.toggle()
-                }
-            } label: {
-                Image(systemName: presentedItem.isFavorite ? "star.fill" : "star")
-                    .foregroundStyle(presentedItem.isFavorite ? Color.orange : Color.secondary)
-                    .frame(width: 16, height: 16)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.regular)
-            .help(presentedItem.isFavorite ? "Remove from favorites" : "Add to favorites")
-            .disabled(!canEdit || !canFavorite)
-            .accessibilityLabel(presentedItem.isFavorite ? "Remove from favorites" : "Add to favorites")
         }
     }
 
-    private var actionBar: some View {
-        HStack(spacing: 8) {
-            DetailActionButton(
-                title: copiedValue == .password ? "Copied" : "Copy",
-                iconName: copiedValue == .password ? "checkmark" : "doc.on.doc",
-                alternateLabel: copiedValue == .password
-                    ? ("Copy", "doc.on.doc") : ("Copied", "checkmark"),
-                prominence: .primary
-            ) {
-                copy(presentedItem.password, as: .password)
+    @ViewBuilder
+    private var headerButtons: some View {
+        if isEditing {
+            DetailActionButton(title: "Cancel", iconName: "xmark", size: .header, precedesDivider: true) {
+                invalidateIconImport()
+                showsIconPicker = false
+                draft = ItemEditingDraft()
+                isEditing = false
+                if let onCancel { onCancel() }
+                else { hasDraft = false }
             }
-            .disabled(presentedItem.password.isEmpty)
-
-            DetailActionButton(
-                title: showsPassword ? "Hide" : "Show",
-                iconName: showsPassword ? "eye.slash" : "eye",
-                alternateLabel: showsPassword ? ("Show", "eye") : ("Hide", "eye.slash")
-            ) {
-                showsPassword.toggle()
-            }
-
-            DetailActionButton(title: "Open", iconName: "arrow.up.right.square") {
-                openWebsite()
-            }
-            .disabled(presentedItem.websiteURL == nil)
-
-            Spacer(minLength: 8)
-
-            if isEditing {
-                DetailActionButton(title: "Cancel", iconName: "xmark") {
-                    invalidateIconImport()
-                    showsIconPicker = false
-                    draft = ItemEditingDraft()
-                    isEditing = false
-                    if let onCancel { onCancel() }
-                    else { hasDraft = false }
-                }
-            }
-
-            DetailActionButton(
-                title: isEditing ? "Save" : "Edit",
-                iconName: isEditing ? "checkmark" : "pencil"
-            ) {
-                if isEditing {
-                    invalidateIconImport()
-                    showsIconPicker = false
-                    draft.item.modifiedAt = .now
-                    let savedItem = draft.savedItem
-                    if let onSave {
-                        Task {
-                            if await onSave(savedItem) {
-                                draft = ItemEditingDraft()
-                                isEditing = false
-                                hasDraft = false
-                            }
+            DetailActionButton(title: "Save", iconName: "checkmark", size: .header, tint: .accentColor) {
+                invalidateIconImport()
+                showsIconPicker = false
+                draft.item.modifiedAt = .now
+                let savedItem = draft.savedItem
+                if let onSave {
+                    Task {
+                        if await onSave(savedItem) {
+                            draft = ItemEditingDraft()
+                            isEditing = false
+                            hasDraft = false
                         }
-                    } else {
-                        item = savedItem
-                        draft = ItemEditingDraft()
-                        isEditing = false
-                        hasDraft = false
                     }
                 } else {
-                    guard onBeginEditing?() ?? true else { return }
-                    draft = ItemEditingDraft(item)
-                    isEditing = true
-                    hasDraft = true
+                    item = savedItem
+                    draft = ItemEditingDraft()
+                    isEditing = false
+                    hasDraft = false
                 }
             }
             .disabled(!canEdit || isImportingIcon || isDownloadingIcon)
+        } else {
+            DetailActionButton(title: "Edit", iconName: "pencil", size: .header, precedesDivider: true) {
+                guard onBeginEditing?() ?? true else { return }
+                showsPassword = false
+                draft = ItemEditingDraft(item)
+                isEditing = true
+                hasDraft = true
+            }
+            .disabled(!canEdit || isImportingIcon || isDownloadingIcon)
+            DetailActionButton(
+                title: item.isFavorite ? "Remove from favorites" : "Add to favorites",
+                iconName: item.isFavorite ? "star.fill" : "star",
+                size: .header,
+                tint: item.isFavorite ? .orange : nil
+            ) {
+                item.isFavorite.toggle()
+            }
+            .disabled(!canEdit || !canFavorite)
         }
     }
 
@@ -285,47 +262,52 @@ struct ItemDetailView: View {
                         prompt: "https://example.com"
                     )
                 } else {
+                    let copyUsername = { copy(presentedItem.username, as: .username) }
+                    let copyPassword = { copy(presentedItem.password, as: .password) }
                     CredentialRow(
                         label: "Username",
                         iconName: "person",
-                        value: presentedItem.username.isEmpty ? "No username" : presentedItem.username
+                        value: presentedItem.username.isEmpty ? "No username" : presentedItem.username,
+                        onActivate: copyUsername
                     ) {
-                        MiniActionButton(iconName: copiedValue == .username ? "checkmark" : "doc.on.doc", help: "Copy username") {
-                            copy(presentedItem.username, as: .username)
-                        }
+                        CopyButton(title: "Copy username", copied: copiedValue == .username, action: copyUsername)
+                            .modifier(DetailActionOutline())
                     }
+                    .disabled(presentedItem.username.isEmpty)
                     PanelDivider()
                     CredentialRow(
                         label: "Password",
                         iconName: "key",
                         value: showsPassword ? presentedItem.password : "••••••••••••••••••••",
-                        usesMonospacedFont: true
+                        usesMonospacedFont: true,
+                        onActivate: copyPassword
                     ) {
-                        HStack(spacing: 2) {
-                            MiniActionButton(iconName: showsPassword ? "eye.slash" : "eye", help: showsPassword ? "Hide password" : "Show password") {
+                        HStack(spacing: 0) {
+                            DetailActionButton(title: showsPassword ? "Hide password" : "Show password", iconName: showsPassword ? "eye.slash" : "eye", precedesDivider: true) {
                                 showsPassword.toggle()
                             }
-                            MiniActionButton(iconName: copiedValue == .password ? "checkmark" : "doc.on.doc", help: "Copy password") {
-                                copy(presentedItem.password, as: .password)
-                            }
+                            CopyButton(title: "Copy password", copied: copiedValue == .password, action: copyPassword)
                         }
+                        .modifier(DetailActionOutline())
                     }
+                    .disabled(presentedItem.password.isEmpty)
                     PanelDivider()
                     CredentialRow(
                         label: "Website",
                         iconName: "globe",
-                        value: presentedItem.website
+                        value: presentedItem.website,
+                        onActivate: openWebsite
                     ) {
-                        MiniActionButton(iconName: "arrow.up.right", help: "Open website") {
-                            openWebsite()
-                        }
+                        DetailActionButton(title: "Open website", iconName: "arrow.up.right", action: openWebsite)
+                            .modifier(DetailActionOutline())
                     }
+                    .disabled(presentedItem.websiteURL == nil)
                 }
             }
 
             if let oneTimePassword = presentedItem.oneTimePassword, !isEditing {
                 DetailSection(title: "Verification") {
-                    OneTimePasswordView(oneTimePassword: oneTimePassword) {
+                    OneTimePasswordView(oneTimePassword: oneTimePassword, copied: copiedValue == .oneTimePassword) {
                         copy(oneTimePassword.code.replacingOccurrences(of: " ", with: ""), as: .oneTimePassword)
                     }
                 }
@@ -340,7 +322,10 @@ struct ItemDetailView: View {
                                 if field.isSensitive { SecureField("Value", text: $field.value) }
                                 else { TextField("Value", text: $field.value) }
                                 Toggle("Protected", isOn: $field.isSensitive)
-                                Button(role: .destructive) { draft.item.customFields.removeAll { $0.id == field.id } } label: { Image(systemName: "minus.circle") }
+                                DetailActionButton(title: "Remove field", iconName: "minus.circle", role: .destructive) {
+                                    draft.item.customFields.removeAll { $0.id == field.id }
+                                }
+                                .modifier(DetailActionOutline())
                             }
                         }
                         Button("Add Field") { draft.item.customFields.append(CustomField(name: "", value: "")) }
@@ -356,9 +341,10 @@ struct ItemDetailView: View {
                             value: field.isSensitive ? "••••••••••••" : field.value,
                             usesMonospacedFont: field.isSensitive
                         ) {
-                            MiniActionButton(iconName: "doc.on.doc", help: "Copy \(field.name)") {
-                                copy(field.value, as: .customField)
+                            CopyButton(title: "Copy \(field.name)", copied: copiedValue == .customField(field.id)) {
+                                copy(field.value, as: .customField(field.id))
                             }
+                            .modifier(DetailActionOutline())
                         }
 
                         if index < presentedItem.customFields.count - 1 {
@@ -488,7 +474,7 @@ private enum CopiedValue: Equatable {
     case username
     case password
     case oneTimePassword
-    case customField
+    case customField(UUID)
 }
 
 private struct DetailSection<Content: View>: View {
@@ -520,9 +506,25 @@ private struct CredentialRow<Trailing: View>: View {
     let iconName: String
     let value: String
     var usesMonospacedFont = false
+    var onActivate: (() -> Void)? = nil
     @ViewBuilder let trailing: () -> Trailing
 
     var body: some View {
+        HStack(spacing: 12) {
+            if let onActivate {
+                content
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: onActivate)
+            } else {
+                content.textSelection(.enabled)
+            }
+            trailing()
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 62)
+    }
+
+    private var content: some View {
         HStack(spacing: 12) {
             Image(systemName: iconName)
                 .font(.system(size: 14, weight: .medium))
@@ -537,13 +539,10 @@ private struct CredentialRow<Trailing: View>: View {
                     .font(usesMonospacedFont ? .system(.body, design: .monospaced) : .body)
                     .foregroundStyle(value.isEmpty ? Color.secondary : Color.primary)
                     .lineLimit(2)
-                    .textSelection(.enabled)
             }
 
             Spacer(minLength: 8)
-            trailing()
         }
-        .padding(.horizontal, 14)
         .frame(minHeight: 62)
     }
 }
@@ -554,6 +553,8 @@ private struct EditableCredentialRow: View {
     @Binding var text: String
     let prompt: String
     var isSecure = false
+    @FocusState private var passwordFocused: Bool
+    @Environment(\.controlActiveState) private var activity
 
     var body: some View {
         HStack(spacing: 12) {
@@ -568,13 +569,24 @@ private struct EditableCredentialRow: View {
                     .foregroundStyle(.secondary)
                 Group {
                     if isSecure {
-                        SecureField(prompt, text: $text)
+                        // Keep one field editor across focus changes. The mask never enters the draft.
+                        let visible = passwordFocused && activity != .inactive
+                        let placeholder = !visible && !text.isEmpty ? "••••••••••••••••••••" : prompt
+                        TextField(prompt, text: visible ? $text : .constant(""), prompt: Text(placeholder))
+                            .focused($passwordFocused)
+                            .autocorrectionDisabled()
+                            .privacySensitive()
+                            .accessibilityIdentifier("entry.password")
+                            .onChange(of: activity) { _, state in
+                                if state == .inactive { passwordFocused = false }
+                            }
                     } else {
                         TextField(prompt, text: $text)
+                            .accessibilityLabel(label)
                     }
                 }
                 .textFieldStyle(.plain)
-                .font(.body)
+                .font(isSecure ? .system(.body, design: .monospaced) : .body)
             }
         }
         .padding(.horizontal, 14)
@@ -589,65 +601,25 @@ private struct PanelDivider: View {
     }
 }
 
-private struct MiniActionButton: View {
-    let iconName: String
-    let help: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: iconName)
-                .frame(width: 16, height: 16)
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-        .help(help)
-        .accessibilityLabel(help)
-    }
-}
-
-private struct DetailActionButton: View {
-    enum Prominence {
-        case normal
-        case primary
-    }
-
+private struct CopyButton: View {
     let title: String
-    let iconName: String
-    var alternateLabel: (title: String, iconName: String)? = nil
-    var prominence: Prominence = .normal
+    let copied: Bool
     let action: () -> Void
 
-    @ViewBuilder
     var body: some View {
-        if prominence == .primary {
-            button.buttonStyle(.borderedProminent)
-        } else {
-            button.buttonStyle(.bordered)
-        }
-    }
-
-    private var button: some View {
-        Button(action: action) {
-            ZStack {
-                if let alternateLabel {
-                    // Reserve both states' dimensions, including differing symbol heights.
-                    Label(alternateLabel.title, systemImage: alternateLabel.iconName)
-                        .hidden()
-                        .accessibilityHidden(true)
-                }
-                Label(title, systemImage: iconName)
-            }
-        }
-        .accessibilityLabel(title)
-        .labelStyle(.titleAndIcon)
-        .controlSize(.large)
-        .fixedSize()
+        DetailActionButton(
+            title: title,
+            iconName: copied ? "checkmark" : "doc.on.doc",
+            tint: copied ? KeeTheme.positive : nil,
+            action: action
+        )
+        .accessibilityValue(copied ? "Copied" : "")
     }
 }
 
 private struct OneTimePasswordView: View {
     let oneTimePassword: OneTimePassword
+    let copied: Bool
     let onCopy: () -> Void
 
     var body: some View {
@@ -681,15 +653,8 @@ private struct OneTimePasswordView: View {
 
                 Spacer()
 
-                Button(action: onCopy) {
-                    Label("Copy code", systemImage: "doc.on.doc")
-                        .font(.system(size: 12, weight: .semibold))
-                        .padding(.horizontal, 11)
-                        .frame(height: 32)
-                        .foregroundStyle(KeeTheme.positive)
-                        .background(KeeTheme.positive.opacity(0.11), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
-                .buttonStyle(PressableButtonStyle())
+                CopyButton(title: "Copy code", copied: copied, action: onCopy)
+                    .modifier(DetailActionOutline())
             }
             .padding(14)
         }

@@ -99,11 +99,15 @@ final class ToolbarHoverUITests: XCTestCase {
         try recoveryCopyAndRecycleBinNativeFlow(appearance: "dark")
     }
 
-    private func recoveryCopyAndRecycleBinNativeFlow(appearance: String) throws {
+    private func useASCIIKeyboard() {
         let previousInput = TISCopyCurrentKeyboardInputSource().takeRetainedValue()
         let asciiInput = TISCopyCurrentASCIICapableKeyboardLayoutInputSource().takeRetainedValue()
         XCTAssertEqual(TISSelectInputSource(asciiInput), noErr)
-        defer { TISSelectInputSource(previousInput) }
+        addTeardownBlock { TISSelectInputSource(previousInput) }
+    }
+
+    private func recoveryCopyAndRecycleBinNativeFlow(appearance: String) throws {
+        useASCIIKeyboard()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -312,7 +316,69 @@ final class ToolbarHoverUITests: XCTestCase {
         app.buttons["Cancel"].click()
     }
 
+    func testDetailEditingKeepsActionsAndRevealsOnlyFocusedPassword() throws {
+        useASCIIKeyboard()
+        let app = XCUIApplication()
+        app.launchArguments = ["--disable-updates", "--demo-vault", "--ignore-last-vault"]
+        app.launch()
+        defer { app.terminate() }
+        app.activate()
+        let edit = app.buttons["Edit"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        let star = app.buttons.matching(NSPredicate(format: "label IN %@", ["Add to favorites", "Remove from favorites"])).firstMatch
+        let window = app.windows.firstMatch
+        let toggle = app.toolbars.buttons.firstMatch
+        let initialWidth = try window.frame.maxX - visibleListDivider(in: app).frame.midX
+        for expanded in [false, true] {
+            if expanded { toggle.click() }
+            defer { if expanded { toggle.click() } }
+            let splitter = try visibleListDivider(in: app)
+            let width = window.frame.maxX - splitter.frame.midX
+            if expanded { XCTAssertGreaterThan(width, initialWidth + 100) }
+            let eye = app.buttons["Show password"]
+            let copy = app.buttons["Copy password"]
+            for (name, button) in [("eye", eye), ("copy", copy)] {
+                button.hover()
+                let preview = XCTAttachment(screenshot: window.screenshot())
+                preview.name = "view-detail-\(Int(width))-\(name)"
+                preview.lifetime = .keepAlways
+                add(preview)
+            }
+            XCTAssertEqual(copy.frame.minX, eye.frame.maxX, accuracy: 1)
+            let editFrame = edit.frame
+            let starFrame = star.frame
+            XCTAssertLessThan(editFrame.midX, starFrame.midX)
+            edit.click()
+            let save = app.buttons["Save"]
+            XCTAssertTrue(save.waitForExistence(timeout: 3))
+            XCTAssertEqual(app.buttons["Cancel"].frame, editFrame)
+            XCTAssertEqual(save.frame, starFrame)
+            XCTAssertFalse(star.exists)
+            let password = app.textFields["entry.password"]
+            XCTAssertEqual(password.value as? String, "")
+            password.click()
+            let original = password.value as? String ?? ""
+            XCTAssertFalse(original.isEmpty)
+            XCTAssertFalse(original.contains("•"))
+            let shot = XCTAttachment(screenshot: window.screenshot())
+            shot.name = "edit-detail-\(Int(width))"
+            shot.lifetime = .keepAlways
+            add(shot)
+            password.typeKey("a", modifierFlags: .command)
+            password.typeText("Demo42")
+            app.textFields["Username"].click()
+            XCTAssertEqual(password.value as? String, "")
+            password.click()
+            XCTAssertEqual(password.value as? String, "Demo42")
+            app.buttons["Cancel"].click()
+            XCTAssertTrue(edit.waitForExistence(timeout: 3))
+            XCTAssertEqual(edit.frame, editFrame)
+            XCTAssertEqual(star.frame, starFrame)
+        }
+    }
+
     func testEntryIconPickerSearchSaveAndCancel() {
+        useASCIIKeyboard()
         let app = XCUIApplication()
         app.launchArguments = ["--disable-updates", "--demo-vault", "--ignore-last-vault"]
         app.launch()
@@ -460,6 +526,7 @@ final class ToolbarHoverUITests: XCTestCase {
     }
 
     func testOpenRealVaultRetrySearchAndLock() {
+        useASCIIKeyboard()
         let app = XCUIApplication()
         app.launchArguments = ["--disable-updates", "--ignore-last-vault", "--disable-touch-id"]
         app.launch()
@@ -502,8 +569,16 @@ final class ToolbarHoverUITests: XCTestCase {
         entry.click()
         XCTAssertTrue(app.staticTexts["developer@example.test"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.buttons["Edit"].isEnabled)
-        app.buttons["Show"].click()
+        XCTAssertFalse(app.buttons["Show"].exists)
+        XCTAssertFalse(app.buttons["Copy"].exists)
+        XCTAssertFalse(app.buttons["Open"].exists)
+        XCTAssertTrue(app.buttons["Copy username"].isEnabled)
+        XCTAssertTrue(app.buttons["Copy password"].isEnabled)
+        XCTAssertTrue(app.buttons["Open website"].isEnabled)
+        app.buttons["Show password"].click()
         XCTAssertTrue(app.staticTexts["pässword-🔐-test"].waitForExistence(timeout: 3))
+        app.buttons["Hide password"].click()
+        XCTAssertFalse(app.staticTexts["pässword-🔐-test"].exists)
         app.buttons["sidebar.lock"].click()
         XCTAssertTrue(app.staticTexts["KeeLocker is locked"].waitForExistence(timeout: 3))
         XCTAssertFalse(app.staticTexts["developer@example.test"].exists)

@@ -179,9 +179,16 @@ struct EntryFilesAndHistory: View {
                     Text(attachment.name)
                     Text(ByteCountFormatter.string(fromByteCount: Int64(clamping: attachment.size), countStyle: .file)).foregroundStyle(.secondary)
                     Spacer()
-                    Button("Save…") { export(attachment.name) }
-                    Button("Delete", role: .destructive) { store.run(.deleteAttachment(id, attachment.name)) }
+                    HStack(spacing: 0) {
+                        DetailActionButton(title: "Save attachment…", iconName: "arrow.down.to.line", precedesDivider: true) {
+                            export(attachment.name)
+                        }
+                        DetailActionButton(title: "Delete attachment", iconName: "trash", role: .destructive) {
+                            store.run(.deleteAttachment(id, attachment.name))
+                        }
                         .disabled(!store.canEditEntry(id: id))
+                    }
+                    .modifier(DetailActionOutline())
                 }
             }
             Button("Add Attachment…", action: add)
