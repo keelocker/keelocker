@@ -12,6 +12,9 @@ struct ItemDetailView: View {
     let onBeginEditing: (() -> Bool)?
     let onCancel: (() -> Void)?
     let customIcons: [VaultCustomIcon]
+    let availableTags: [VaultTagSummary]
+    let onSelectTag: ((String) -> Void)?
+    let onSelectGroup: ((VaultGroup) -> Void)?
     @State private var draft: ItemEditingDraft
     @State private var isEditing = false
     @State private var headerWidth: CGFloat = 0
@@ -28,12 +31,16 @@ struct ItemDetailView: View {
     @State private var isDownloadingIcon = false
     @State private var iconDownloadFailure = false
     @FocusState private var titleHasFocus: Bool
+    @FocusState private var tagsHaveFocus: Bool
+    @State private var highlightedTag: String?
 
     init(item: Binding<VaultItem>, canEdit: Bool = true, canFavorite: Bool = true,
          hasDraft: Binding<Bool> = .constant(false), isNew: Bool = false,
          onSave: ((VaultItem) async -> Bool)? = nil,
          onBeginEditing: (() -> Bool)? = nil, onCancel: (() -> Void)? = nil,
-         customIcons: [VaultCustomIcon] = []) {
+         customIcons: [VaultCustomIcon] = [], availableTags: [VaultTagSummary] = [],
+         onSelectTag: ((String) -> Void)? = nil,
+         onSelectGroup: ((VaultGroup) -> Void)? = nil) {
         _item = item
         self.canEdit = canEdit
         self.canFavorite = canFavorite
@@ -43,6 +50,9 @@ struct ItemDetailView: View {
         self.onBeginEditing = onBeginEditing
         self.onCancel = onCancel
         self.customIcons = customIcons
+        self.availableTags = availableTags
+        self.onSelectTag = onSelectTag
+        self.onSelectGroup = onSelectGroup
         _draft = State(initialValue: ItemEditingDraft(isNew ? item.wrappedValue : .empty))
         _isEditing = State(initialValue: isNew)
     }
@@ -181,7 +191,16 @@ struct ItemDetailView: View {
                 .frame(minHeight: 42, alignment: .leading)
 
                 HStack(spacing: 7) {
-                    Text(presentedItem.group.rawValue)
+                    if !isEditing, let onSelectGroup {
+                        Button { onSelectGroup(presentedItem.group) } label: {
+                            Text(presentedItem.group.rawValue)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Show group in sidebar")
+                        .accessibilityIdentifier("entry.showGroup")
+                    } else {
+                        Text(presentedItem.group.rawValue)
+                    }
                     Text("•")
                         .foregroundStyle(.tertiary)
                     Text("Updated \(presentedItem.modifiedAt.formatted(.relative(presentation: .named)))")
@@ -223,7 +242,7 @@ struct ItemDetailView: View {
                     hasDraft = false
                 }
             }
-            .disabled(!canEdit || isImportingIcon || isDownloadingIcon)
+            .disabled(!canEdit || isImportingIcon || isDownloadingIcon || draft.hasReservedTag)
         } else {
             DetailActionButton(title: "Edit", iconName: "pencil", size: .header, precedesDivider: true) {
                 guard onBeginEditing?() ?? true else { return }
@@ -391,28 +410,121 @@ struct ItemDetailView: View {
                     }
                 }
 
-                if isEditing {
-                    TextField("Tags (separated by semicolons)", text: $draft.tagsText)
-                    .textFieldStyle(.roundedBorder)
-                } else if !presentedItem.tags.isEmpty {
+                let tags = isEditing ? draft.tags : ItemEditingDraft.uniqueTags(presentedItem.tags)
+                if isEditing || !tags.isEmpty {
                     VStack(alignment: .leading, spacing: 9) {
                         Text("Tags")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(.secondary)
-                        HStack(spacing: 7) {
-                            ForEach(presentedItem.tags, id: \.self) { tag in
-                                Text(tag)
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(KeeTheme.accent)
-                                    .padding(.horizontal, 9)
-                                    .frame(height: 25)
-                                    .background(KeeTheme.accent.opacity(0.11), in: Capsule())
+                        if !tags.isEmpty {
+                            ScrollView(.horizontal) {
+                                HStack(spacing: 7) {
+                                    ForEach(tags, id: \.self) { tag in
+                                        tagChip(tag)
+                                    }
+                                }
                             }
+                            .scrollIndicators(.hidden)
                         }
+                        if isEditing { tagField }
                     }
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func tagChip(_ tag: String) -> some View {
+        if !isEditing, let onSelectTag {
+            Button { onSelectTag(tag) } label: { tagLabel(tag) }
+                .buttonStyle(.plain)
+                .help("Show all entries tagged \(tag)")
+                .accessibilityIdentifier("entry.filterTag.\(tag)")
+        } else {
+            tagLabel(tag)
+        }
+    }
+
+    private func tagLabel(_ tag: String) -> some View {
+        HStack(spacing: 6) {
+            Text(tag)
+            if isEditing {
+                Button { draft.removeTag(tag) } label: {
+                    Image(systemName: "xmark").imageScale(.small)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Remove tag \(tag)")
+                .accessibilityIdentifier("entry.removeTag.\(tag)")
+                .help("Remove tag \(tag)")
+            }
+        }
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(KeeTheme.accent)
+        .padding(.horizontal, 9)
+        .frame(height: 25)
+        .background(KeeTheme.accent.opacity(0.11), in: Capsule())
+        .contentShape(Rectangle())
+    }
+
+    private var tagInput: some View {
+        TextField("Add a tag", text: $draft.tagInput)
+            .textFieldStyle(.roundedBorder)
+            .focused($tagsHaveFocus)
+            .onChange(of: draft.tagInput) { _, text in
+                highlightedTag = nil
+                draft.enterTags(text)
+            }
+            .onChange(of: tagsHaveFocus) { highlightedTag = nil }
+            .accessibilityIdentifier("entry.tagInput")
+    }
+
+    @ViewBuilder
+    private var tagField: some View {
+        let suggestions = draft.tagSuggestions(from: availableTags)
+        tagInput
+            .onSubmit {
+                let choice = highlightedTag.flatMap { suggestions.contains($0) ? $0 : nil }
+                draft.commitTag(choice ?? draft.tagInput)
+                highlightedTag = nil
+            }
+            .onKeyPress(.downArrow) { moveTagHighlight(by: 1, in: suggestions) }
+            .onKeyPress(.upArrow) { moveTagHighlight(by: -1, in: suggestions) }
+        if draft.hasReservedTag {
+            Text("KeeLocker:Favorite is reserved. Use the star to mark a favorite.")
+                .font(.callout)
+                .foregroundStyle(.red)
+        }
+        if tagsHaveFocus && !suggestions.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(suggestions, id: \.self) { tag in
+                    Button { draft.commitTag(tag) } label: {
+                        Text(tag)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background {
+                                if highlightedTag == tag {
+                                    RoundedRectangle(cornerRadius: 4).fill(KeeTheme.accent.opacity(0.18))
+                                }
+                            }
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("entry.suggestedTag.\(tag)")
+                }
+            }
+            .padding(4)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
+        }
+    }
+
+    private func moveTagHighlight(by offset: Int, in suggestions: [String]) -> KeyPress.Result {
+        guard !suggestions.isEmpty else { return .ignored }
+        let current = highlightedTag.flatMap { suggestions.firstIndex(of: $0) }
+        let next = current.map { min(max($0 + offset, 0), suggestions.count - 1) }
+            ?? (offset > 0 ? 0 : suggestions.count - 1)
+        highlightedTag = suggestions[next]
+        return .handled
     }
 
     private func copy(_ value: String, as copiedValue: CopiedValue) {
@@ -466,21 +578,61 @@ struct ItemDetailView: View {
     }
 }
 
-/// Keep field input verbatim while editing; normalize tags only for the saved entry.
 struct ItemEditingDraft {
     var item: VaultItem
-    var tagsText: String
+    private(set) var tags: [String]
+    var tagInput = ""
 
     init(_ item: VaultItem = .empty) {
         self.item = item
-        tagsText = item.tags.joined(separator: "; ")
+        tags = Self.uniqueTags(item.tags)
+    }
+
+    mutating func enterTags(_ text: String) {
+        guard text.rangeOfCharacter(from: VaultTagChange.separators) != nil else {
+            if tagInput != text { tagInput = text }
+            return
+        }
+        let parts = text.components(separatedBy: VaultTagChange.separators)
+        tagInput = parts.last ?? ""
+        tags = Self.uniqueTags(tags + parts.dropLast())
+    }
+
+    mutating func commitTag(_ tag: String) {
+        tags = Self.uniqueTags(tags + [tag])
+        tagInput = ""
+    }
+
+    mutating func removeTag(_ tag: String) {
+        tags.removeAll { $0 == tag }
+    }
+
+    func tagSuggestions(from availableTags: [VaultTagSummary]) -> [String] {
+        let prefix = VaultItem.tagKey(tagInput)
+        guard !prefix.isEmpty else { return [] }
+        let selected = Set(tags.map(VaultItem.tagKey))
+        return availableTags.lazy.filter { tag in
+            !selected.contains(tag.id) && tag.id.hasPrefix(prefix)
+        }.prefix(6).map(\.name)
+    }
+
+    static func uniqueTags(_ tags: [String]) -> [String] {
+        var seen = Set<String>()
+        return tags.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && seen.insert(VaultItem.tagKey($0)).inserted }
+    }
+
+    var hasReservedTag: Bool {
+        // Other clients can store a differently cased spelling as an ordinary tag.
+        VaultTagChange.isReserved(tagInput) || tags.contains {
+            VaultTagChange.isReserved($0) && !item.tags.contains($0)
+        }
     }
 
     var savedItem: VaultItem {
         var saved = item
-        saved.tags = tagsText.split(separator: ";")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
+        let edited = Self.uniqueTags(tags + tagInput.components(separatedBy: VaultTagChange.separators))
+        if edited != Self.uniqueTags(item.tags) { saved.tags = edited }
         return saved
     }
 }

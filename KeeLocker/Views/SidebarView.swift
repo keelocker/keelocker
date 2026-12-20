@@ -2,10 +2,34 @@ import SwiftUI
 
 struct SidebarView: View {
     @ObservedObject var store: VaultStore
+    @Binding var tagsExpanded: Bool
+    @Binding var groupsExpanded: Bool
+    let sidebarRevealRequest: UUID
     @Environment(\.openSettings) private var openSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        ScrollViewReader { proxy in
+            sidebar
+                .onChange(of: tagsExpanded) { _, expanded in
+                    if expanded, store.filteredTag != nil { revealSelection(using: proxy) }
+                }
+                .onChange(of: sidebarRevealRequest) { revealSelection(using: proxy) }
+        }
+    }
+
+    private func revealSelection(using proxy: ScrollViewProxy) {
+        switch store.sidebarSelection {
+        case let .tag(tag):
+            proxy.scrollTo("sidebar.tag.\(VaultItem.tagKey(tag))", anchor: .center)
+        case let .group(group):
+            proxy.scrollTo(group.id, anchor: .center)
+        default:
+            break
+        }
+    }
+
+    private var sidebar: some View {
         ZStack {
             Rectangle()
                 .fill(.ultraThinMaterial)
@@ -43,13 +67,15 @@ struct SidebarView: View {
                             }
                         }
 
-                        sidebarSection(title: "Groups") {
+                        sidebarSection(title: "Groups", isExpanded: $groupsExpanded) {
                             groupTree
                         }
                         .animation(
                             reduceMotion || store.isLocked ? nil : KeeTheme.Motion.groupExpansion,
                             value: store.collapsedGroupIDs
                         )
+
+                        tagSection
                     }
                     .padding(.horizontal, 10)
                     .padding(.top, 12)
@@ -68,6 +94,32 @@ struct SidebarView: View {
         .contextMenu {
             Button("New Group…") { VaultDialogs.newGroup(store, atRoot: true) }
                 .disabled(store.rootGroupCreationParent == nil)
+        }
+    }
+
+    @ViewBuilder
+    private var tagSection: some View {
+        let tags = store.tagSummaries
+        let selectedKey = store.filteredTag.map(VaultItem.tagKey)
+        if !tags.isEmpty {
+            sidebarSection(title: "Tags", isExpanded: $tagsExpanded) {
+                ForEach(tags) { tag in
+                    SidebarRow(title: tag.name, iconName: "tag", count: tag.count,
+                               isSelected: selectedKey == tag.id) {
+                        store.setTagFilter(tag.name)
+                    }
+                    .disabled(store.isBusy)
+                    .accessibilityIdentifier("sidebar.tag.\(tag.id)")
+                    .help(tag.name)
+                    .contextMenu {
+                        Button("Rename Tag") { VaultDialogs.changeTag(store, tag: tag, rename: true) }
+                            .disabled(!store.canEditTags)
+                        Button("Delete Tag", role: .destructive) { VaultDialogs.changeTag(store, tag: tag, rename: false) }
+                            .disabled(!store.canEditTags)
+                    }
+                    .id("sidebar.tag.\(tag.id)")
+                }
+            }
         }
     }
 
@@ -136,6 +188,7 @@ struct SidebarView: View {
             }
         }
         .contextMenu { GroupCommands(store: store, group: group) }
+        .id(group.id)
     }
 
     private var vaultFooter: some View {
@@ -183,16 +236,68 @@ struct SidebarView: View {
 
     private func sidebarSection<Content: View>(
         title: String,
+        isExpanded: Binding<Bool>? = nil,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(title)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 10)
+        let expanded = isExpanded?.wrappedValue ?? true
+        return VStack(alignment: .leading, spacing: 5) {
+            if let isExpanded {
+                SidebarSectionHeader(title: title, isExpanded: isExpanded)
+            } else {
+                Text(title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+            }
 
-            VStack(spacing: SidebarRowLayout.spacing, content: content)
+            if expanded {
+                VStack(spacing: SidebarRowLayout.spacing, content: content)
+                    .transition(.opacity)
+            }
         }
+        .animation(reduceMotion ? nil : KeeTheme.Motion.groupExpansion, value: expanded)
+    }
+}
+
+let sidebarPreferences: UserDefaults = {
+    #if DEBUG
+    if let suite = ProcessInfo.processInfo.environment["KEELOCKER_TEST_SIDEBAR_PREFERENCES"],
+       suite.hasPrefix("KeeLockerUITests.Sidebar."),
+       let defaults = UserDefaults(suiteName: suite) {
+        return defaults
+    }
+    #endif
+    return .standard
+}()
+
+private struct SidebarSectionHeader: View {
+    let title: String
+    @Binding var isExpanded: Bool
+    @State private var isHovered = false
+
+    var body: some View {
+        Button {
+            isExpanded.toggle()
+        } label: {
+            HStack {
+                Text(title)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 8, weight: .semibold))
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .opacity(isHovered ? 1 : 0)
+                    .accessibilityHidden(true)
+            }
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 22)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+        .accessibilityIdentifier("sidebar.section.\(title.lowercased())")
     }
 }
 

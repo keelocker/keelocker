@@ -4,6 +4,7 @@ import KeeLockerBrowserProtocol
 @MainActor
 final class VaultStore: ObservableObject {
     @Published private(set) var items: [VaultItem] = []
+    private(set) var tagSummaries: [VaultTagSummary] = []
     @Published var selectedItemID: VaultItem.ID? { didSet { if oldValue != selectedItemID { loadSelection() } } }
     @Published private(set) var selectedEntry: VaultEntry?
     @Published private(set) var newItemDraft: VaultEntry?
@@ -119,6 +120,11 @@ final class VaultStore: ObservableObject {
     var activeItems: [VaultItem] { items.filter { !recycledGroupIDs.contains($0.group.id) } }
     var activeItemCount: Int { activeItems.count }
     var recycleBinCount: Int { items.count - activeItemCount }
+    var filteredTag: String? {
+        if case let .tag(tag) = sidebarSelection { return tag }
+        return nil
+    }
+    var canEditTags: Bool { !isLocked && !isBusy && !hasDraft && capabilities.canEdit }
     var canCreateInCurrentScope: Bool {
         guard !isLocked, !isBusy, !hasDraft, capabilities.canCreate else { return false }
         switch sidebarSelection {
@@ -188,6 +194,9 @@ final class VaultStore: ObservableObject {
             scopedItems = items.filter { recycledGroupIDs.contains($0.group.id) }
         case let .group(group):
             scopedItems = activeItems.filter { $0.group.id == group.id }
+        case let .tag(tag):
+            let key = VaultItem.tagKey(tag)
+            scopedItems = activeItems.filter { $0.tags.contains { VaultItem.tagKey($0) == key } }
         }
 
         let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -211,6 +220,7 @@ final class VaultStore: ObservableObject {
         case .favorites: "Favorites"
         case .recycleBin: "Recycle Bin"
         case let .group(group): group.rawValue
+        case let .tag(tag): "Tag: \(tag)"
         }
     }
 
@@ -249,6 +259,11 @@ final class VaultStore: ObservableObject {
         selectedItemID = visibleItems.first?.id
     }
 
+    func setTagFilter(_ tag: String?) {
+        guard !isLocked, !isBusy, !hasDraft else { return }
+        navigate(to: tag.map(SidebarSelection.tag) ?? .allItems)
+    }
+
     func updateItem(_ item: VaultItem) {
         guard canEditEntry(id: item.id), !item.isRedacted else { return }
         run(.updateEntry(item))
@@ -276,7 +291,7 @@ final class VaultStore: ObservableObject {
             password: "",
             website: "",
             notes: "",
-            tags: [],
+            tags: filteredTag.map { [$0] } ?? [],
             group: group,
             isFavorite: sidebarSelection == .favorites,
             iconName: "key.fill",
@@ -330,6 +345,7 @@ final class VaultStore: ObservableObject {
         quickUnlockFailure = nil
         lastCommandApplied = false
         items = []
+        tagSummaries = []
         newItemDraft = nil
         selectionBeforeNewItem = nil
         groups = []
@@ -468,6 +484,11 @@ final class VaultStore: ObservableObject {
             do {
                 let result = try await repository.execute(command)
                 guard !Task.isCancelled, let self, self.generation == request else { return }
+                if case let .changeTag(change) = command,
+                   self.filteredTag.map(VaultItem.tagKey) == change.key {
+                    self.sidebarSelection = change.replacement.map(SidebarSelection.tag) ?? .allItems
+                    self.searchQuery = ""
+                }
                 self.apply(result.vault)
                 if case .reload = command {
                     self.newItemDraft = nil
@@ -481,9 +502,12 @@ final class VaultStore: ObservableObject {
                    let created = result.vault.groups.first(where: { !oldGroupIDs.contains($0.id) }) {
                     self.navigate(to: .group(created))
                 }
-                if selectNew {
+                if selectNew, let created = result.vault.entries.first(where: { !oldIDs.contains($0.id) }) {
                     self.searchQuery = ""
-                    self.selectedItemID = result.vault.entries.first { !oldIDs.contains($0.id) }?.id
+                    if !self.visibleItems.contains(where: { $0.id == created.id }) {
+                        self.sidebarSelection = .allItems
+                    }
+                    self.selectedItemID = created.id
                 }
                 self.loadSelection()
                 await self.selectionTask?.value
@@ -517,6 +541,8 @@ final class VaultStore: ObservableObject {
             return capabilities.canCreate && !entry.isRedacted && writableGroup(entry.group.id)
         case .updateEntry(let entry):
             return canEditEntry(id: entry.id) && !entry.isRedacted && writableGroup(entry.group.id)
+        case .changeTag(let change):
+            return canEditTags && tagSummaries.contains { $0.id == change.key }
         case .deleteEntry(let id):
             return capabilities.canDelete && canEditEntry(id: id)
         case .restoreEntry(let id):
@@ -682,6 +708,13 @@ final class VaultStore: ObservableObject {
         customIcons = vault.customIcons
         collapsedGroupIDs.formIntersection(Set(vault.groups.map(\.id)))
         items = vault.entries
+        tagSummaries = VaultTagSummary.catalog(for: activeItems)
+        if let tag = filteredTag {
+            let key = VaultItem.tagKey(tag)
+            if !tagSummaries.contains(where: { $0.id == key }) {
+                sidebarSelection = .allItems
+            }
+        }
         isDirty = vault.isDirty
         if let url = vault.fileURL {
             if fileURL != url {

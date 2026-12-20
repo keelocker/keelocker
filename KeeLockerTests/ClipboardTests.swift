@@ -100,34 +100,69 @@ final class ClipboardTests: XCTestCase {
 }
 
 final class ItemEditingDraftTests: XCTestCase {
-    func testTagTypingStaysVerbatimUntilSaveAndPreservesFavorites() {
+    func testTagDelimitersCommitUniqueTokensAndSaveIncludesUnfinishedInput() {
         var item = VaultItem.empty
         item.tags = ["original"]
         item.isFavorite = true
         var draft = ItemEditingDraft(item)
 
-        for text in ["work;", "work; ", "work;  p", "work;  personal ; ;\n travel \t;"] {
-            draft.tagsText = text
-            XCTAssertEqual(draft.tagsText, text)
-            XCTAssertEqual(draft.item.tags, ["original"], "Typing must not rewrite the entry")
-        }
+        draft.enterTags(" work, Work; personal\t\n ; travel ")
+        XCTAssertEqual(draft.tags, ["original", "work", "personal"])
+        XCTAssertEqual(draft.item.tags, ["original"])
+        XCTAssertEqual(draft.tagInput, " travel ")
         let saved = draft.savedItem
-        XCTAssertEqual(saved.tags, ["work", "personal", "travel"])
+        XCTAssertEqual(saved.tags, ["original", "work", "personal", "travel"])
         XCTAssertTrue(saved.isFavorite)
         XCTAssertEqual(saved.id, item.id)
-        XCTAssertEqual(draft.tagsText, "work;  personal ; ;\n travel \t;", "Save preparation must not rewrite input on a failed save")
+        XCTAssertEqual(draft.tagInput, " travel ")
+    }
+
+    func testReservedFavoriteMarkerCannotBeSilentlySavedAsATag() {
+        var draft = ItemEditingDraft()
+        draft.enterTags(" KeeLocker:Favorite ")
+        XCTAssertTrue(draft.hasReservedTag)
+        draft.enterTags("KeeLocker:Favorite;")
+        XCTAssertTrue(draft.hasReservedTag)
+        draft.removeTag("KeeLocker:Favorite")
+        XCTAssertFalse(draft.hasReservedTag)
+        XCTAssertFalse(draft.savedItem.isFavorite)
+        XCTAssertNil(VaultTagChange(tag: "work", replacement: "KeeLocker:Favorite"))
+        draft.commitTag("keelocker:favorite")
+        XCTAssertTrue(draft.hasReservedTag)
+        var imported = VaultItem.empty
+        imported.tags = ["keelocker:favorite"]
+        XCTAssertFalse(ItemEditingDraft(imported).hasReservedTag)
+    }
+
+    func testExistingDuplicateTagsCanBeRemovedAndSuggestionsExcludeSelectedTags() {
+        var item = VaultItem.empty
+        item.tags = ["Steam", "steam", "  Steam  "]
+        var draft = ItemEditingDraft(item)
+        XCTAssertEqual(draft.tags, ["Steam"])
+        draft.item.title = "Edited title"
+        XCTAssertEqual(draft.savedItem.tags, item.tags)
+        draft.enterTags("sT")
+        var other = VaultItem.empty
+        other.tags = ["Steam", "Steam Bots", "steam bots", "Work"]
+        let available = VaultTagSummary.catalog(for: [other])
+        XCTAssertEqual(draft.tagSuggestions(from: available), ["Steam Bots"])
+        draft.commitTag("Steam Bots")
+        draft.removeTag("Steam")
+        XCTAssertEqual(draft.savedItem.tags, ["Steam Bots"])
+        XCTAssertTrue(draft.tagInput.isEmpty)
     }
 
     func testCancelAndSwitchReplaceTheEntireDraft() {
         var first = VaultItem.empty
         first.tags = ["first", "entry"]
         var draft = ItemEditingDraft(first)
-        XCTAssertEqual(draft.tagsText, "first; entry")
-        draft.tagsText = "unfinished; "
+        XCTAssertEqual(draft.tags, ["first", "entry"])
+        draft.enterTags("another; unfinished")
         draft.item.isFavorite = true
 
         draft = ItemEditingDraft()
-        XCTAssertTrue(draft.tagsText.isEmpty)
+        XCTAssertTrue(draft.tagInput.isEmpty)
+        XCTAssertTrue(draft.tags.isEmpty)
         XCTAssertTrue(draft.item.tags.isEmpty)
         XCTAssertFalse(draft.item.isFavorite)
         XCTAssertEqual(first.tags, ["first", "entry"])
@@ -135,7 +170,7 @@ final class ItemEditingDraftTests: XCTestCase {
         var second = VaultItem.empty
         second.tags = ["second"]
         draft = ItemEditingDraft(second)
-        XCTAssertEqual(draft.tagsText, "second")
+        XCTAssertEqual(draft.tags, ["second"])
         XCTAssertEqual(draft.savedItem.tags, ["second"])
         XCTAssertEqual(draft.savedItem.id, second.id)
     }
@@ -144,7 +179,7 @@ final class ItemEditingDraftTests: XCTestCase {
         var item = VaultItem.empty
         item.isFavorite = true
         var draft = ItemEditingDraft(item)
-        draft.tagsText = " ; \n ; "
+        draft.enterTags(" ; \n ; ")
         XCTAssertTrue(draft.savedItem.tags.isEmpty)
         XCTAssertTrue(draft.savedItem.isFavorite)
     }

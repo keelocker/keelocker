@@ -14,7 +14,10 @@ struct RootView: View {
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var sortOrder: ItemSortOrder = .recent
     @State private var listToolbarTitleWidth: CGFloat?
+    @State private var sidebarRevealRequest = UUID()
     @AppStorage("automaticallyDownloadWebsiteIcons") private var automaticallyDownloadWebsiteIcons = false
+    @AppStorage("sidebarTagsExpanded", store: sidebarPreferences) private var tagsExpanded = true
+    @AppStorage("sidebarGroupsExpanded", store: sidebarPreferences) private var groupsExpanded = true
 
     private var vaultContent: some View {
         Group {
@@ -153,7 +156,8 @@ struct RootView: View {
 
     private var workspace: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
-            SidebarView(store: store)
+            SidebarView(store: store, tagsExpanded: $tagsExpanded, groupsExpanded: $groupsExpanded,
+                        sidebarRevealRequest: sidebarRevealRequest)
                 .disabled(store.hasDraft)
                 .navigationSplitViewColumnWidth(min: 220, ideal: 242, max: 272)
         } content: {
@@ -192,21 +196,33 @@ struct RootView: View {
 
     private var listTitle: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(store.currentTitle)
-                .font(.system(size: 15, weight: .semibold))
-                .tracking(-0.1)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+            HStack(spacing: 6) {
+                Text(store.currentTitle)
+                    .font(.system(size: 15, weight: .semibold))
+                    .tracking(-0.1)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                if store.filteredTag != nil {
+                    Button { store.setTagFilter(nil) } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(store.hasDraft || store.isBusy)
+                    .help("Clear tag filter")
+                    .accessibilityLabel("Clear tag filter")
+                }
+            }
             Text("\(store.visibleItems.count) \(store.visibleItems.count == 1 ? "login" : "logins")")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
-        // Add to the native 4 pt inset to match the list's 8 pt margin.
-        .padding(.leading, columnVisibility == .all ? KeeTheme.Spacing.xSmall : 0)
-        .frame(width: listToolbarTitleWidth, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("toolbar.listTitle")
+        // Match the list inset when expanded and clear the toggle when collapsed.
+        .padding(.leading, KeeTheme.Spacing.xSmall)
+        .frame(width: listToolbarTitleWidth, alignment: .leading)
     }
 
     @ViewBuilder
@@ -220,7 +236,8 @@ struct RootView: View {
                 isNew: true,
                 onSave: { item in await store.saveItem(item) },
                 onCancel: store.cancelNewItem,
-                customIcons: store.customIcons
+                customIcons: store.customIcons,
+                availableTags: store.tagSummaries
             )
             .id(draft.id)
             .disabled(store.isBusy)
@@ -237,7 +254,10 @@ struct RootView: View {
                 hasDraft: $store.hasDraft,
                 onSave: { item in await store.saveItem(item) },
                 onBeginEditing: { !store.isBusy && store.canEditEntry(id: selectedID) && store.selectedEntry != nil },
-                customIcons: store.customIcons
+                customIcons: store.customIcons,
+                availableTags: store.tagSummaries,
+                onSelectTag: store.isInRecycleBin(id: selectedID) ? nil : selectTagFromEntry,
+                onSelectGroup: store.isInRecycleBin(id: selectedID) ? nil : selectGroupFromEntry
             )
             .id(selectedID)
             .id(store.editorGeneration)
@@ -248,6 +268,21 @@ struct RootView: View {
         } else {
             EmptyDetailView()
         }
+    }
+
+    private func selectTagFromEntry(_ tag: String) {
+        store.setTagFilter(tag)
+        guard store.filteredTag == tag else { return }
+        if tagsExpanded { sidebarRevealRequest = UUID() }
+        else { tagsExpanded = true }
+    }
+
+    private func selectGroupFromEntry(_ group: VaultGroup) {
+        guard !store.isLocked, !store.isBusy, !store.hasDraft,
+              let current = store.ordinaryGroups.first(where: { $0.id == group.id }) else { return }
+        store.navigate(to: .group(current))
+        groupsExpanded = true
+        sidebarRevealRequest = UUID()
     }
 
     private var canSave: Bool { !store.isLocked && !store.isBusy && !store.hasDraft && store.capabilities.canSave }

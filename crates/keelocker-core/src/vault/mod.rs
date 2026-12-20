@@ -10,6 +10,7 @@ use keepass::{
     Database, DatabaseKey,
 };
 use std::{
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
 };
@@ -332,6 +333,38 @@ impl CoreVault {
         })
     }
 
+    pub fn update_entry_tags(
+        &self,
+        updates: HashMap<String, Vec<String>>,
+    ) -> Result<(), CoreError> {
+        self.with(|s| {
+            let mut changes = Vec::new();
+            let mut seen = HashSet::new();
+            for (id, tags) in updates {
+                let id = entry_id(&id)?;
+                recycle_bin::writable_entry(&s.db, id)?;
+                if !seen.insert(id) || !valid_tags(&tags) {
+                    return Err(CoreError::InvalidOperation);
+                }
+                let entry = s.db.entry(id).ok_or(CoreError::InvalidOperation)?;
+                if entry.tags != tags {
+                    changes.push((id, tags));
+                }
+            }
+            let now = Times::now();
+            for (id, tags) in changes {
+                let mut entry =
+                    s.db.entry_mut(id)
+                        .expect("validated entry in locked database");
+                let mut track = entry.track_changes();
+                track.tags = tags;
+                track.times.last_modification = Some(now);
+                s.dirty = true;
+            }
+            Ok(())
+        })
+    }
+
     pub fn delete_entry(&self, id: String) -> Result<(), CoreError> {
         self.with(|s| recycle_bin::delete(s, entry_id(&id)?))
     }
@@ -512,7 +545,7 @@ impl CoreVault {
 }
 
 fn validate_edit(edit: &CoreEntryEdit) -> Result<(), CoreError> {
-    let mut names = std::collections::HashSet::new();
+    let mut names = HashSet::new();
     for field in &edit.custom_fields {
         if field.name.is_empty()
             || mapping::STANDARD.contains(&field.name.as_str())
@@ -521,10 +554,14 @@ fn validate_edit(edit: &CoreEntryEdit) -> Result<(), CoreError> {
             return Err(CoreError::InvalidOperation);
         }
     }
-    if edit.tags.iter().any(|t| t.contains([';', ',', '\t'])) {
+    if !valid_tags(&edit.tags) {
         return Err(CoreError::InvalidOperation);
     }
     Ok(())
+}
+
+fn valid_tags(tags: &[String]) -> bool {
+    !tags.iter().any(|tag| tag.contains([';', ',', '\t']))
 }
 
 fn validate_icon(db: &Database, icon: &Option<CoreIconEdit>) -> Result<(), CoreError> {

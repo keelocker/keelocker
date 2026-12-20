@@ -248,6 +248,34 @@ enum SidebarSelection: Hashable {
     case favorites
     case recycleBin
     case group(VaultGroup)
+    case tag(String)
+}
+
+struct VaultTagSummary: Identifiable {
+    let id: String
+    let name: String
+    var count = 0
+
+    static func catalog(for entries: [VaultItem]) -> [VaultTagSummary] {
+        var summaries: [String: VaultTagSummary] = [:]
+        for entry in entries {
+            var seen = Set<String>()
+            for tag in entry.tags {
+                let key = VaultItem.tagKey(tag)
+                guard !key.isEmpty, seen.insert(key).inserted else { continue }
+                let name = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+                summaries[key, default: VaultTagSummary(id: key, name: name)].count += 1
+            }
+        }
+        return summaries.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+}
+
+extension VaultItem {
+    static func tagKey(_ tag: String) -> String {
+        tag.trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: [.caseInsensitive], locale: nil)
+    }
 }
 
 struct VaultGroupTreeRow: Identifiable {

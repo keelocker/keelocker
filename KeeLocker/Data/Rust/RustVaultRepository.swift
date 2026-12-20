@@ -30,7 +30,7 @@ private struct NativeRustVaultOpening: RustVaultOpening {
 // Only this adapter and generated bindings know the native Rust API.
 @MainActor
 final class RustVaultRepository: VaultRepository {
-    nonisolated private static let favoriteTag = "KeeLocker:Favorite"
+    nonisolated private static let favoriteTag = VaultTagChange.favoriteMarker
     let capabilities = VaultCapabilities.persistent
     let requiresPassword = true
     let supportsQuickUnlock = true
@@ -205,6 +205,20 @@ final class RustVaultRepository: VaultRepository {
                 case .updateEntry(let item):
                     guard !item.isRedacted else { throw VaultFailure.invalidOperation }
                     try session.updateEntry(id: item.id.uuidString, edit: Self.edit(item))
+                case .changeTag(let change):
+                    let snapshot = try session.snapshot()
+                    let recycled = VaultGroupTree.recycleBinGroups(
+                        snapshot.info.recycleBinId.flatMap(UUID.init(uuidString:)),
+                        in: try Self.groups(snapshot.groups)
+                    )
+                    var updates: [String: [String]] = [:]
+                    for entry in snapshot.entries {
+                        guard let groupID = UUID(uuidString: entry.groupId) else { throw VaultFailure.corruptedDatabase }
+                        guard !recycled.contains(groupID) else { continue }
+                        let tags = change.applied(to: entry.tags)
+                        if tags != entry.tags { updates[entry.id] = tags }
+                    }
+                    try session.updateEntryTags(updates: updates)
                 case .deleteEntry(let id): try session.deleteEntry(id: id.uuidString)
                 case .restoreEntry(let id): try session.restoreEntry(id: id.uuidString)
                 case .deleteEntryPermanently(let id): try session.deleteEntryPermanently(id: id.uuidString)

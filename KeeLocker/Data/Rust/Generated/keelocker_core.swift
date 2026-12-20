@@ -795,6 +795,8 @@ public protocol CoreVaultProtocol: AnyObject, Sendable {
     
     func updateEntry(id: String, edit: CoreEntryEdit) throws 
     
+    func updateEntryTags(updates: [String: [String]]) throws 
+    
 }
 open class CoreVault: CoreVaultProtocol, @unchecked Sendable {
     fileprivate let handle: UInt64
@@ -1105,6 +1107,15 @@ open func updateEntry(id: String, edit: CoreEntryEdit)throws   {try rustCallWith
             self.uniffiCloneHandle(),
         FfiConverterString.lower(id),
         FfiConverterTypeCoreEntryEdit_lower(edit),uniffiCallStatus
+    )
+}
+}
+    
+open func updateEntryTags(updates: [String: [String]])throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_keelocker_core_fn_method_corevault_update_entry_tags(
+            self.uniffiCloneHandle(),
+        FfiConverterDictionaryStringSequenceString.lower(updates),uniffiCallStatus
     )
 }
 }
@@ -2537,6 +2548,32 @@ fileprivate struct FfiConverterSequenceTypeCoreGroup: FfiConverterRustBuffer {
     }
 }
 
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterDictionaryStringSequenceString: FfiConverterRustBuffer {
+    public static func write(_ value: [String: [String]], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for (key, value) in value {
+            FfiConverterString.write(key, into: &buf)
+            FfiConverterSequenceString.write(value, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [String: [String]] {
+        let len: Int32 = try readInt(&buf)
+        var dict = [String: [String]]()
+        dict.reserveCapacity(Int(len))
+        for _ in 0..<len {
+            let key = try FfiConverterString.read(from: &buf)
+            let value = try FfiConverterSequenceString.read(from: &buf)
+            dict[key] = value
+        }
+        return dict
+    }
+}
+
 private enum InitializationResult {
     case ok
     case contractVersionMismatch
@@ -2622,6 +2659,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keelocker_core_checksum_method_corevault_update_entry() != 16421) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_keelocker_core_checksum_method_corevault_update_entry_tags() != 12957) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keelocker_core_checksum_method_corerecovery_backups() != 10052) {
