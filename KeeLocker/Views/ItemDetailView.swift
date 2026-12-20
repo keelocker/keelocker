@@ -477,7 +477,14 @@ private enum CopiedValue: Equatable {
     case customField(UUID)
 }
 
+private struct PanelLine: DynamicProperty {
+    @Environment(\.pixelLength) private var pixel
+    let color = Color.primary.opacity(0.10)
+    var width: CGFloat { 2 * pixel }
+}
+
 private struct DetailSection<Content: View>: View {
+    private var line = PanelLine()
     let title: String
     @ViewBuilder let content: () -> Content
 
@@ -494,7 +501,7 @@ private struct DetailSection<Content: View>: View {
                 )
                 .overlay {
                     RoundedRectangle(cornerRadius: KeeTheme.Radius.panel, style: .continuous)
-                        .stroke(Color.primary.opacity(0.065), lineWidth: 1)
+                        .strokeBorder(line.color, lineWidth: line.width)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: KeeTheme.Radius.panel, style: .continuous))
         }
@@ -595,9 +602,15 @@ private struct EditableCredentialRow: View {
 }
 
 private struct PanelDivider: View {
+    private var line = PanelLine()
+
     var body: some View {
-        Divider()
+        Rectangle()
+            .fill(line.color)
+            .frame(height: line.width)
             .padding(.leading, 46)
+            .padding(.trailing, line.width)
+            .accessibilityHidden(true)
     }
 }
 
