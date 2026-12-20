@@ -120,6 +120,9 @@ final class VaultStore: ObservableObject {
     var activeItems: [VaultItem] { items.filter { !recycledGroupIDs.contains($0.group.id) } }
     var activeItemCount: Int { activeItems.count }
     var recycleBinCount: Int { items.count - activeItemCount }
+    var showsRecycleBin: Bool {
+        recycleBinEnabled || items.contains { recycledGroupIDs.contains($0.group.id) }
+    }
     var filteredTag: String? {
         if case let .tag(tag) = sidebarSelection { return tag }
         return nil
@@ -233,6 +236,7 @@ final class VaultStore: ObservableObject {
     }
 
     func navigate(to destination: SidebarSelection) {
+        guard destination != .recycleBin || showsRecycleBin else { return }
         if case let .group(group) = destination {
             guard !recycledGroupIDs.contains(group.id) else { return }
             collapsedGroupIDs.subtract(VaultGroupTree.ancestors(of: group.id, in: groups))
@@ -243,14 +247,10 @@ final class VaultStore: ObservableObject {
     }
 
     func toggleGroupExpansion(_ id: UUID) {
-        guard !isLocked, !hasDraft, let group = groups.first(where: { $0.id == id }),
-              groups.contains(where: { $0.parentID == id }) else { return }
+        guard !isLocked, !hasDraft, groups.contains(where: { $0.id == id }),
+              !recycledGroupIDs.contains(id), ordinaryGroups.contains(where: { $0.parentID == id }) else { return }
         if collapsedGroupIDs.remove(id) == nil {
             collapsedGroupIDs.insert(id)
-            if case let .group(selected) = sidebarSelection,
-               VaultGroupTree.ancestors(of: selected.id, in: groups).contains(id) {
-                navigate(to: .group(group))
-            }
         }
     }
 
@@ -737,10 +737,8 @@ final class VaultStore: ObservableObject {
         if case .group(let old) = sidebarSelection {
             if recycledGroupIDs.contains(old.id) { sidebarSelection = .recycleBin }
             else { sidebarSelection = ordinaryGroups.first(where: { $0.id == old.id }).map(SidebarSelection.group) ?? .allItems }
-            if case let .group(selected) = sidebarSelection {
-                collapsedGroupIDs.subtract(VaultGroupTree.ancestors(of: selected.id, in: groups))
-            }
         }
+        if sidebarSelection == .recycleBin, !showsRecycleBin { sidebarSelection = .allItems }
         reconcileSelection()
         refreshIfNeeded()
         scheduleAutomaticIcons()

@@ -127,7 +127,7 @@ final class MemoryVaultRepository: VaultRepository {
            let bin = vault.groups.first(where: { $0.id == id }) { return bin }
         guard let root = vault.groups.first(where: { $0.parentID == nil }) else { throw VaultFailure.invalidOperation }
         let bin = VaultGroup(id: UUID(), name: "Recycle Bin", parentID: root.id,
-                             path: root.path + " / Recycle Bin", iconName: "trash",
+                             path: root.path + " / Recycle Bin",
                              createdAt: .now, modifiedAt: .now)
         vault.groups.append(bin)
         vault.recycleBinID = bin.id
@@ -210,7 +210,7 @@ enum MockVault {
             website: "https://figma.com",
             notes: "Northstar Studio workspace owner.",
             tags: ["work", "design"],
-            group: .work,
+            group: .root,
             iconName: "paintbrush.pointed.fill",
             iconColor: .pink,
             modifiedAt: .now.addingTimeInterval(-22_540)
@@ -222,7 +222,7 @@ enum MockVault {
             website: "https://notion.so",
             notes: "Team wiki and project planning.",
             tags: ["work", "docs"],
-            group: .work,
+            group: .projects,
             iconName: "doc.text.fill",
             iconColor: .graphite,
             modifiedAt: .now.addingTimeInterval(-76_000)

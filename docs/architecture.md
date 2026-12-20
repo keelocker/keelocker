@@ -121,6 +121,14 @@ boundary. Session and inspection guards still discard obsolete import results.
 
 `VaultStore.addItem` creates an application draft in the selected group (or database root), preserving the sidebar scope. It does not call the repository. Cancel restores the prior selection and leaves the file untouched. A draft created from Favorites starts starred.
 
+The Groups tree starts at the vault root and follows group parent IDs. The root
+and every other group scope show direct active entries. Branch disclosure changes
+visibility without changing the current selection, even when it hides the selected
+group. An explicit navigation to a group reveals its ancestor branches. Branch
+expansion is session-scoped, and Groups section expansion persists in preferences.
+The Recycle Bin shortcut stays available while the vault's recycle bin is enabled
+or still contains entries to inspect or restore.
+
 The entry editor keeps tag tokens and unfinished input in the local draft until
 Save. Commas, semicolons, tabs and line breaks complete tags. Return accepts a
 highlighted suggestion or completes the current tag. The editor keeps the first
