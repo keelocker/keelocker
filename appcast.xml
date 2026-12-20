@@ -2,18 +2,20 @@
 IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
 --><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>KeeLocker Updates</title><item>
             <title>0.1.0</title>
-            <pubDate>Sat, 19 Dec 2026 13:27:00 +0000</pubDate>
-            <link>https://github.com/keelocker/keelocker/releases/tag/0.1.0-beta.6</link>
+            <pubDate>Sun, 20 Dec 2026 06:14:10 +0000</pubDate>
+            <link>https://github.com/keelocker/keelocker/releases/tag/0.1.0-beta.7</link>
             <sparkle:channel>beta</sparkle:channel>
-            <sparkle:version>6</sparkle:version>
+            <sparkle:version>7</sparkle:version>
             <sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-            <description sparkle:format="markdown">- Connect Google Chrome or Chromium to an unlocked KeeLocker vault on this Mac. View and copy matching logins or fill a sign-in form without submitting it.
-- Download `KeeLocker-Chromium-0.1.0-beta.6.zip` from the same GitHub release and [load the unpacked extension](https://github.com/keelocker/keelocker#browser-extension). Update the extension manually when updating the app.
+            <description sparkle:format="markdown">- Redesigned entry details with a cleaner layout and more intuitive actions.
+- Click a username or password to copy it directly. Reveal passwords and open websites using inline controls.
+- Improved password editing with automatic reveal on focus and masking when focus is lost.
+- Refined button styling, spacing, and visual consistency across entry details and attachment actions.
 </description>
-            <enclosure url="https://github.com/keelocker/keelocker/releases/download/0.1.0-beta.6/KeeLocker-0.1.0-beta.6-universal.dmg" length="10833645" type="application/octet-stream" sparkle:edSignature="ZFNdbCYBwHUYthiRAnel2BDc6RsHQM4LyRw2VCQUEKP3vR0p65nuilonGeb2Tf1iwQa5QTCipwDDAFsRIhqzDw=="></enclosure>
+            <enclosure url="https://github.com/keelocker/keelocker/releases/download/0.1.0-beta.7/KeeLocker-0.1.0-beta.7-universal.dmg" length="10915547" type="application/octet-stream" sparkle:edSignature="g1pw9FBT97E2Mh8ITtkwMv1mSbft/c8U+yKhNQPqZ2nsovx8sENyHKZQN/QtpLgMxJARzOfGtps1CBEST7lZAA=="></enclosure>
         </item>
     </channel></rss><!-- sparkle-signatures:
-edSignature: 522CvGn2FWqcNVfz6SYoZU1uOJEmj4taU6t58Y7YGmtRXTkNTs7+1WLsUrzq/XkbKJYjvtbLgCInfCmIzz6UCg==
-length: 1658
+edSignature: HFcMQxnvyM73AI+NpBm93hTW8Sej+Utu/pU9/mG6E2Ud/aZAT2mbldDQyVGn8W6xizdrsCaxuDCRQfMb2UJvBQ==
+length: 1659
 -->
