@@ -383,6 +383,11 @@ RustBuffer uniffi_keelocker_core_fn_method_corevault_snapshot(uint64_t ptr, Rust
 void uniffi_keelocker_core_fn_method_corevault_update_entry(uint64_t ptr, RustBuffer id, RustBuffer edit, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_KEELOCKER_CORE_FN_METHOD_COREVAULT_UPDATE_ENTRY_TAGS
+#define UNIFFI_FFIDEF_UNIFFI_KEELOCKER_CORE_FN_METHOD_COREVAULT_UPDATE_ENTRY_TAGS
+void uniffi_keelocker_core_fn_method_corevault_update_entry_tags(uint64_t ptr, RustBuffer updates, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_KEELOCKER_CORE_FN_CLONE_CORERECOVERY
 #define UNIFFI_FFIDEF_UNIFFI_KEELOCKER_CORE_FN_CLONE_CORERECOVERY
 uint64_t uniffi_keelocker_core_fn_clone_corerecovery(uint64_t handle, RustCallStatus *_Nonnull out_status
@@ -809,6 +814,12 @@ uint16_t uniffi_keelocker_core_checksum_method_corevault_snapshot(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_KEELOCKER_CORE_CHECKSUM_METHOD_COREVAULT_UPDATE_ENTRY
 #define UNIFFI_FFIDEF_UNIFFI_KEELOCKER_CORE_CHECKSUM_METHOD_COREVAULT_UPDATE_ENTRY
 uint16_t uniffi_keelocker_core_checksum_method_corevault_update_entry(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_KEELOCKER_CORE_CHECKSUM_METHOD_COREVAULT_UPDATE_ENTRY_TAGS
+#define UNIFFI_FFIDEF_UNIFFI_KEELOCKER_CORE_CHECKSUM_METHOD_COREVAULT_UPDATE_ENTRY_TAGS
+uint16_t uniffi_keelocker_core_checksum_method_corevault_update_entry_tags(void
     
 );
 #endif

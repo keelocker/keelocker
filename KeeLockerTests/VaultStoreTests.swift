@@ -704,10 +704,12 @@ final class VaultStoreTests: XCTestCase {
         XCTAssertEqual(store.groupCreationParent?.id, leaf.id)
         XCTAssertEqual(store.rootGroupCreationParent?.id, root.id)
 
+        store.toggleGroupExpansion(child.id)
         store.toggleGroupExpansion(root.id)
         XCTAssertEqual(store.sidebarSelection, .group(root))
         XCTAssertFalse(store.visibleGroupRows.contains { $0.id == child.id })
         store.navigate(to: .group(leaf))
+        XCTAssertTrue(store.collapsedGroupIDs.isDisjoint(with: [root.id, child.id]))
         XCTAssertTrue(store.visibleGroupRows.contains { $0.id == leaf.id })
         store.navigate(to: .allItems)
         store.toggleGroupExpansion(root.id)
@@ -749,12 +751,103 @@ final class VaultStoreTests: XCTestCase {
         XCTAssertEqual(preferences.persistentDomain(forName: suite)?.keys.sorted(), ["lastVaultPath"])
     }
 
+    func testTagMergeKeepsRecycledEntriesAndTheirHistoryUntouched() async throws {
+        let store = VaultStore(items: MockVault.items)
+        store.setTagFilter("travel")
+        let recycled = try XCTUnwrap(store.visibleItems.first)
+        store.run(.deleteEntry(recycled.id))
+        await store.waitForOperation()
+        XCTAssertTrue(store.isInRecycleBin(id: recycled.id))
+        XCTAssertEqual(store.tagSummaries.first { $0.id == "travel" }?.count, 2)
+
+        let merge = try XCTUnwrap(VaultTagChange(tag: "Travel", replacement: "WORK"))
+        store.run(.changeTag(merge))
+        await store.waitForOperation()
+        XCTAssertNil(store.operationFailure)
+        XCTAssertEqual(store.filteredTag, "WORK")
+        XCTAssertEqual(store.visibleItems.count, 5)
+        XCTAssertFalse(store.tagSummaries.contains { $0.id == "travel" })
+        let unchanged = try XCTUnwrap(store.items.first { $0.id == recycled.id })
+        XCTAssertEqual(unchanged.tags, recycled.tags)
+        XCTAssertEqual(unchanged.historyCount, recycled.historyCount)
+        store.lock()
+        XCTAssertNil(store.filteredTag)
+    }
+
+    func testRemovingLastOccurrenceClearsTagFilterAndLockClearsCatalog() async throws {
+        let store = VaultStore(items: MockVault.items)
+        store.setTagFilter("developer")
+        XCTAssertEqual(store.visibleItems.count, 1)
+        var entry = try XCTUnwrap(store.visibleItems.first)
+        entry.tags.removeAll { $0 == "developer" }
+
+        let saved = await store.saveItem(entry)
+        XCTAssertTrue(saved)
+        XCTAssertEqual(store.sidebarSelection, .allItems)
+        XCTAssertEqual(store.selectedItemID, entry.id)
+        XCTAssertFalse(store.tagSummaries.contains { $0.id == "developer" })
+        XCTAssertFalse(store.tagSummaries.isEmpty)
+        store.lock()
+        XCTAssertTrue(store.tagSummaries.isEmpty)
+    }
+
+    func testCreatingEntryWithoutPrefilledTagKeepsNewEntryVisible() async throws {
+        let store = VaultStore(items: MockVault.items)
+        store.setTagFilter("travel")
+        store.addItem()
+        var draft = try XCTUnwrap(store.newItemDraft)
+        XCTAssertEqual(draft.tags, ["travel"])
+        draft.tags = []
+
+        let saved = await store.saveItem(draft)
+        XCTAssertTrue(saved)
+        XCTAssertEqual(store.sidebarSelection, .allItems)
+        XCTAssertEqual(store.selectedItemID, draft.id)
+        XCTAssertTrue(store.visibleItems.contains { $0.id == draft.id })
+        XCTAssertEqual(store.tagSummaries.first { $0.id == "travel" }?.count, 3)
+    }
+
     func testSearchIgnoresSurroundingWhitespace() {
         let store = VaultStore(items: MockVault.items)
 
         store.searchQuery = "  github  "
 
         XCTAssertEqual(store.visibleItems.map(\.title), ["GitHub"])
+    }
+
+    func testTagFilterMatchesWholeTagsAcrossGroupsAndClearsSearch() {
+        let entries = MockVault.items.map { entry in
+            var entry = entry
+            if entry.title == "Wise" { entry.tags = ["TRAVEL", " travel ", ""] }
+            if entry.title == "GitHub" { entry.tags = ["travel planning"] }
+            if entry.title == "Figma" { entry.notes = "travel" }
+            return entry
+        }
+        let store = VaultStore(items: entries)
+        let travelTags = store.tagSummaries.filter { $0.id == "travel" }
+        XCTAssertEqual(travelTags.count, 1)
+        XCTAssertEqual(travelTags.first?.count, 3)
+        XCTAssertFalse(store.tagSummaries.contains { $0.name.isEmpty })
+
+        store.navigate(to: .group(.finance))
+        store.searchQuery = "Wise"
+        store.selectedItemID = entries.first { $0.title == "Wise" }?.id
+        let selectedID = store.selectedItemID
+
+        store.setTagFilter("TRAVEL")
+
+        XCTAssertEqual(store.searchQuery, "")
+        XCTAssertEqual(store.selectedItemID, selectedID)
+        XCTAssertEqual(Set(store.visibleItems.map(\.title)), ["Wise", "Air France", "Booking.com"])
+
+        store.addItem()
+        XCTAssertEqual(store.newItemDraft?.tags, ["TRAVEL"])
+        store.setTagFilter(nil)
+        XCTAssertEqual(store.filteredTag, "TRAVEL")
+        store.cancelNewItem()
+        store.setTagFilter(nil)
+        XCTAssertEqual(store.sidebarSelection, .allItems)
+        XCTAssertEqual(store.visibleItems.count, entries.count)
     }
 
     func testBusyRefreshRefusesSaveAndLateResultCannotRestoreOldVault() async throws {
@@ -929,6 +1022,49 @@ final class KdbxIntegrationTests: XCTestCase {
         XCTAssertEqual(after.customFields.first { $0.name == "Recovery code" }?.value, "recovery-secret")
         XCTAssertEqual(after.title, before.title)
     }
+
+    func testBulkTagRenameAndDeletePersistWithoutRewritingEntryFields() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let copy = directory.appendingPathComponent("tags.kdbx")
+        try FileManager.default.copyItem(at: fixture(), to: copy)
+        let repository = RustVaultRepository(url: copy)
+        let vault = try await repository.load(password: "fixture-password", keyFile: nil)
+        defer { repository.lock() }
+        let source = try XCTUnwrap(vault.entries.first { $0.title == "GitHub тест 🔐" })
+        var original = try await repository.entry(source.id)
+        original.tags = ["Travel", "trip", "work"]
+        original.isFavorite = true
+        _ = try await repository.execute(.updateEntry(original))
+        let root = try XCTUnwrap(vault.groups.first { $0.parentID == nil })
+        var other = VaultItem.empty
+        other.group = root
+        other.title = "Second entry"
+        other.tags = ["TRAVEL"]
+        _ = try await repository.execute(.createEntry(other))
+        let rename = try XCTUnwrap(VaultTagChange(tag: "travel", replacement: "Trip"))
+        let renamed = try await repository.execute(.changeTag(rename))
+        XCTAssertNil(renamed.saveFailure)
+        XCTAssertEqual(renamed.vault.entries.first { $0.id == source.id }?.tags, ["Trip", "work"])
+        XCTAssertEqual(renamed.vault.entries.first { $0.title == "Second entry" }?.tags, ["Trip"])
+        let remove = try XCTUnwrap(VaultTagChange(tag: "trip", replacement: nil))
+        let deleted = try await repository.execute(.changeTag(remove))
+        XCTAssertNil(deleted.saveFailure)
+
+        repository.lock()
+        let reopened = try await repository.load(password: "fixture-password", keyFile: nil)
+        XCTAssertEqual(reopened.entries.first { $0.title == "Second entry" }?.tags, [])
+        let final = try await repository.entry(source.id)
+        XCTAssertEqual(final.tags, ["work"])
+        XCTAssertTrue(final.isFavorite)
+        XCTAssertEqual(final.password, original.password)
+        XCTAssertEqual(final.customFields.map(\.value).sorted(), original.customFields.map(\.value).sorted())
+        let history = try await repository.history(source.id)
+        XCTAssertTrue(history.contains { $0.tags == original.tags })
+        XCTAssertTrue(history.contains { $0.tags == ["Trip", "work"] })
+    }
+
     func testNewItemCancelLeavesFileUntouchedAndSaveCreatesInSelectedGroup() async throws {
         let copy = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".kdbx")
         try FileManager.default.copyItem(at: fixture(), to: copy)

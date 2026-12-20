@@ -27,6 +27,47 @@ fn change_icon(v: &CoreVault, id: &str, icon: CoreIconEdit) {
 }
 
 #[test]
+fn bulk_entry_tags_validate_every_target_before_mutating() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = fixture(dir.path(), false, false, 1, false);
+    let v = CoreVault::open(path(&p), PASSWORD.into(), None).unwrap();
+    let root = v.snapshot().unwrap().info.root_id;
+    let active = v.create_entry(root.clone(), edit("Active")).unwrap();
+    let recycled = v.create_entry(root, edit("Recycled")).unwrap();
+    v.delete_entry(recycled.clone()).unwrap();
+    v.save().unwrap();
+    let old = v.entry(active.clone()).unwrap();
+    let rejected = [
+        (active.clone(), vec!["new".into()]),
+        (recycled.clone(), Vec::new()),
+    ];
+    assert_eq!(
+        v.update_entry_tags(rejected.into_iter().collect()),
+        Err(CoreError::InvalidOperation)
+    );
+    assert_eq!(v.entry(active.clone()).unwrap().tags, old.tags);
+    let invalid = [(active.clone(), vec!["one;two".into()])];
+    assert_eq!(
+        v.update_entry_tags(invalid.into_iter().collect()),
+        Err(CoreError::InvalidOperation)
+    );
+    let unchanged = [(active.clone(), old.tags.clone())];
+    v.update_entry_tags(unchanged.into_iter().collect())
+        .unwrap();
+    assert_eq!(
+        v.history(active.clone()).unwrap().len() as u64,
+        old.history_count
+    );
+    assert!(!v.snapshot().unwrap().info.dirty);
+    v.update_entry_tags([(active.clone(), vec!["new".into()])].into_iter().collect())
+        .unwrap();
+    assert_eq!(v.entry(active.clone()).unwrap().tags, ["new"]);
+    let history = v.history(active).unwrap();
+    assert_eq!(history.len() as u64, old.history_count + 1);
+    assert_eq!(history[0].tags, old.tags);
+}
+
+#[test]
 fn icon_selection_import_sharing_and_history_survive_reopen() {
     let dir = tempfile::tempdir().unwrap();
     let p = fixture(dir.path(), false, false, 1, false);
@@ -1058,6 +1099,12 @@ fn keepassxc_crypto_matrix_roundtrip() {
                     v.put_attachment(entry.clone(), "test.bin".into(), vec![1, 2, 3])
                         .unwrap();
                     v.update_entry(entry.clone(), edit("Rust edited")).unwrap();
+                    v.update_entry_tags(
+                        [(entry.clone(), vec!["bulk-tag".into()])]
+                            .into_iter()
+                            .collect(),
+                    )
+                    .unwrap();
                     let saved = path(&dir.path().join("saved.kdbx"));
                     v.save_as(saved.clone()).unwrap();
                     let mut args = vec!["export", "-q"];
@@ -1068,6 +1115,7 @@ fn keepassxc_crypto_matrix_roundtrip() {
                     let xml = String::from_utf8(xc(&args, "fixture-password\n")).unwrap();
                     for required in [
                         "Rust edited",
+                        "<Tags>bulk-tag</Tags>",
                         "protected-test",
                         "KP2A_URL",
                         "test.bin",

@@ -203,6 +203,238 @@ final class ToolbarHoverUITests: XCTestCase {
         app.buttons["recovery.done"].click()
     }
 
+    func testTagEditorCreatesUniqueRemovableTokensAndSavesPendingInput() {
+        useASCIIKeyboard()
+        let app = XCUIApplication()
+        app.launchArguments = ["--disable-updates", "--demo-vault", "--ignore-last-vault"]
+        app.launch()
+        app.activate()
+        defer { app.terminate() }
+
+        let add = app.buttons["toolbar.add"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        add.click()
+        let input = app.textFields["entry.tagInput"]
+        XCTAssertTrue(input.exists)
+        input.click()
+        input.typeText("zz")
+        XCTAssertTrue(waitForValue("zz", on: input))
+        input.typeText(",zz;yy;")
+        let token = app.buttons.matching(identifier: "entry.removeTag.zz")
+        XCTAssertEqual(token.count, 1)
+        app.buttons["entry.removeTag.yy"].click()
+        XCTAssertFalse(app.buttons["entry.removeTag.yy"].exists)
+
+        input.click()
+        input.typeText("trav")
+        let travel = app.buttons["entry.suggestedTag.travel"]
+        XCTAssertTrue(travel.waitForExistence(timeout: 5))
+        travel.click()
+        XCTAssertTrue(app.buttons["entry.removeTag.travel"].exists)
+
+        input.click()
+        input.typeText("wor")
+        XCTAssertTrue(app.buttons["entry.suggestedTag.work"].waitForExistence(timeout: 5))
+        input.typeKey(.downArrow, modifierFlags: [])
+        input.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(app.buttons["entry.removeTag.work"].exists)
+
+        input.click()
+        input.typeText("xx")
+        app.buttons["Save"].click()
+        XCTAssertTrue(app.buttons["entry.filterTag.xx"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["entry.filterTag.zz"].exists)
+        XCTAssertFalse(app.buttons["entry.filterTag.yy"].exists)
+    }
+
+    func testSidebarAndEntryTagsFilterAcrossGroups() {
+        let app = XCUIApplication()
+        let preferences = isolateSidebarPreferences(for: app)
+        app.launchArguments = ["--disable-updates", "--demo-vault", "--ignore-last-vault"]
+        app.launch()
+        app.activate()
+        defer {
+            app.terminate()
+            UserDefaults(suiteName: preferences)?.removePersistentDomain(forName: preferences)
+        }
+
+        let sidebarPersonal = app.buttons["sidebar.tag.personal"]
+        XCTAssertTrue(sidebarPersonal.waitForExistence(timeout: 5))
+        sidebarPersonal.click()
+        XCTAssertTrue(app.staticTexts["Tag: personal"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["2 logins"].exists)
+        let tagsHeader = app.buttons["sidebar.section.tags"]
+        tagsHeader.click()
+        XCTAssertTrue(sidebarPersonal.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Tag: personal"].exists)
+        tagsHeader.click()
+        XCTAssertTrue(sidebarPersonal.waitForExistence(timeout: 5))
+        app.buttons["Clear tag filter"].click()
+        XCTAssertTrue(app.staticTexts["9 logins"].waitForExistence(timeout: 5))
+
+        let finance = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND label BEGINSWITH %@", "sidebar.group.", "Finance"
+        )).firstMatch
+        XCTAssertTrue(finance.waitForExistence(timeout: 5))
+        finance.click()
+        let groupsHeader = app.buttons["sidebar.section.groups"]
+        groupsHeader.click()
+        XCTAssertTrue(finance.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["2 logins"].exists)
+        XCTAssertTrue(sidebarPersonal.exists)
+        groupsHeader.click()
+        XCTAssertTrue(finance.waitForExistence(timeout: 5))
+        let wise = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Wise")).firstMatch
+        XCTAssertTrue(wise.waitForExistence(timeout: 5))
+        wise.click()
+        let travel = app.buttons["entry.filterTag.travel"]
+        XCTAssertTrue(travel.waitForExistence(timeout: 5))
+        let sidebarTravel = app.buttons["sidebar.tag.travel"]
+        tagsHeader.click()
+        XCTAssertTrue(sidebarTravel.waitForNonExistence(timeout: 5))
+        travel.click()
+
+        XCTAssertTrue(app.staticTexts["Tag: travel"].waitForExistence(timeout: 5))
+        XCTAssertTrue(sidebarTravel.waitForExistence(timeout: 5))
+        XCTAssertTrue(sidebarTravel.isSelected)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Air France")).firstMatch.exists)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Booking.com")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["3 logins"].exists)
+        tagsHeader.click()
+        XCTAssertTrue(sidebarTravel.waitForNonExistence(timeout: 5))
+        travel.click()
+        XCTAssertTrue(sidebarTravel.waitForExistence(timeout: 5))
+        XCTAssertTrue(sidebarTravel.isSelected)
+        app.buttons["Clear tag filter"].click()
+        XCTAssertTrue(app.staticTexts["9 logins"].waitForExistence(timeout: 5))
+    }
+
+    func testEntryGroupRevealsAndSelectsSidebarGroup() {
+        let app = XCUIApplication()
+        let preferences = isolateSidebarPreferences(for: app)
+        app.launchArguments = ["--disable-updates", "--demo-vault", "--ignore-last-vault"]
+        app.launch()
+        app.activate()
+        defer {
+            app.terminate()
+            UserDefaults(suiteName: preferences)?.removePersistentDomain(forName: preferences)
+        }
+
+        let groups = app.buttons["sidebar.section.groups"]
+        let personal = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND label BEGINSWITH %@", "sidebar.group.", "Personal"
+        )).firstMatch
+        let groupLink = app.buttons["entry.showGroup"]
+        XCTAssertTrue(groupLink.waitForExistence(timeout: 5))
+        XCTAssertTrue(personal.exists)
+        groups.click()
+        XCTAssertTrue(personal.waitForNonExistence(timeout: 5))
+        groupLink.click()
+        XCTAssertTrue(personal.waitForExistence(timeout: 5))
+        XCTAssertTrue(personal.isSelected)
+        XCTAssertTrue(app.staticTexts["2 logins"].exists)
+
+        groups.click()
+        XCTAssertTrue(personal.waitForNonExistence(timeout: 5))
+        groupLink.click()
+        XCTAssertTrue(personal.waitForExistence(timeout: 5))
+        XCTAssertTrue(personal.isSelected)
+    }
+
+    private func isolateSidebarPreferences(for app: XCUIApplication) -> String {
+        let suite = "KeeLockerUITests.Sidebar.\(UUID().uuidString)"
+        app.launchEnvironment["KEELOCKER_TEST_SIDEBAR_PREFERENCES"] = suite
+        return suite
+    }
+
+    func testSidebarSectionStatesSurviveRelaunchAndChevronsAppearOnHover() {
+        let app = XCUIApplication()
+        let preferences = isolateSidebarPreferences(for: app)
+        app.launchArguments = ["--disable-updates", "--demo-vault", "--ignore-last-vault"]
+        app.launch()
+        app.activate()
+        defer {
+            app.terminate()
+            UserDefaults(suiteName: preferences)?.removePersistentDomain(forName: preferences)
+        }
+
+        let groups = app.buttons["sidebar.section.groups"]
+        let tags = app.buttons["sidebar.section.tags"]
+        let footer = app.buttons["sidebar.lock"]
+        XCTAssertTrue(groups.waitForExistence(timeout: 5))
+        for header in [groups, tags] {
+            footer.hover()
+            let idle = header.screenshot().pngRepresentation
+            header.hover()
+            XCTAssertNotEqual(header.screenshot().pngRepresentation, idle)
+            footer.hover()
+            XCTAssertEqual(header.screenshot().pngRepresentation, idle)
+        }
+
+        groups.click()
+        app.terminate()
+        app.launch()
+        app.activate()
+        XCTAssertTrue(groups.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForValue("Collapsed", on: groups))
+        XCTAssertTrue(waitForValue("Expanded", on: tags))
+
+        groups.click()
+        tags.click()
+        app.terminate()
+        app.launch()
+        app.activate()
+        XCTAssertTrue(groups.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForValue("Expanded", on: groups))
+        XCTAssertTrue(waitForValue("Collapsed", on: tags))
+    }
+
+    func testSidebarTagContextMenuRenamesAndDeletesAcrossGroups() {
+        useASCIIKeyboard()
+        let app = XCUIApplication()
+        let preferences = isolateSidebarPreferences(for: app)
+        app.launchArguments = ["--disable-updates", "--demo-vault", "--ignore-last-vault"]
+        app.launch()
+        app.activate()
+        defer {
+            app.terminate()
+            UserDefaults(suiteName: preferences)?.removePersistentDomain(forName: preferences)
+        }
+
+        // Keep the context-menu target above the footer on shorter windows.
+        let groups = app.buttons["sidebar.section.groups"]
+        XCTAssertTrue(groups.waitForExistence(timeout: 5))
+        groups.click()
+        XCTAssertTrue(waitForValue("Collapsed", on: groups))
+        let travel = app.buttons["sidebar.tag.travel"]
+        XCTAssertTrue(travel.waitForExistence(timeout: 5))
+        travel.click()
+        XCTAssertTrue(app.staticTexts["Tag: travel"].waitForExistence(timeout: 5))
+        travel.rightClick()
+        app.windows.menuItems["Rename Tag"].click()
+        let name = app.textFields.matching(NSPredicate(format: "label == %@", "Tag name")).firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.click()
+        name.typeKey("a", modifierFlags: .command)
+        name.typeText("Trip")
+        app.buttons["Rename"].click()
+        let trip = app.buttons["sidebar.tag.trip"]
+        XCTAssertTrue(trip.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Tag: Trip"].exists)
+        XCTAssertTrue(app.staticTexts["3 logins"].exists)
+        XCTAssertFalse(travel.exists)
+
+        trip.rightClick()
+        app.windows.menuItems["Delete Tag"].click()
+        app.buttons["Cancel"].click()
+        XCTAssertTrue(trip.exists)
+        trip.rightClick()
+        app.windows.menuItems["Delete Tag"].click()
+        app.buttons["Delete Tag"].click()
+        XCTAssertTrue(app.staticTexts["9 logins"].waitForExistence(timeout: 5))
+        XCTAssertFalse(trip.exists)
+    }
+
     func testWebsiteIconControlsAndSettings() {
         let app = XCUIApplication()
         app.launchArguments = ["--disable-updates", "--demo-vault", "--ignore-last-vault", "-automaticallyDownloadWebsiteIcons", "NO"]
@@ -674,6 +906,7 @@ final class ToolbarHoverUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--disable-updates", "--demo-vault"]
         app.launch()
+        app.activate()
 
         let sortButton = app.menuButtons["toolbar.sort"]
         let addButton = app.buttons["toolbar.add"]
@@ -746,6 +979,7 @@ final class ToolbarHoverUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--disable-updates", "--demo-vault"]
         app.launch()
+        app.activate()
 
         let favoritesButton = app.buttons.matching(
             NSPredicate(format: "label BEGINSWITH %@", "Favorites")
@@ -1042,11 +1276,11 @@ final class ToolbarHoverUITests: XCTestCase {
     ) {
         let initialX = splitter.frame.midX
         let divider = splitter.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        divider.press(forDuration: 0.1, thenDragTo: divider.withOffset(CGVector(dx: 60, dy: 0)))
+        divider.click(forDuration: 0.1, thenDragTo: divider.withOffset(CGVector(dx: 60, dy: 0)))
         // The restored column may already be at its maximum width.
         if abs(splitter.frame.midX - initialX) <= 10 {
             let currentDivider = splitter.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            currentDivider.press(
+            currentDivider.click(
                 forDuration: 0.1,
                 thenDragTo: currentDivider.withOffset(CGVector(dx: -60, dy: 0))
             )

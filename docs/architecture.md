@@ -121,6 +121,32 @@ boundary. Session and inspection guards still discard obsolete import results.
 
 `VaultStore.addItem` creates an application draft in the selected group (or database root), preserving the sidebar scope. It does not call the repository. Cancel restores the prior selection and leaves the file untouched. A draft created from Favorites starts starred.
 
+The entry editor keeps tag tokens and unfinished input in the local draft until
+Save. Commas, semicolons, tabs and line breaks complete tags. Return accepts a
+highlighted suggestion or completes the current tag. The editor keeps the first
+spelling of case-insensitive duplicates and suggests tags from active entries in
+the current vault. It reserves `KeeLocker:Favorite` for the star control. Save
+includes unfinished input and preserves imported tags verbatim on unrelated edits.
+
+Clicking a tag in the sidebar or in an active entry opens a vault-wide view of active entries
+with the same whole tag, using the editor's case-insensitive comparison. The
+view clears the previous text search and keeps the selection if it still
+matches. Clearing the tag filter returns to All items. New drafts created in
+the filtered view start with that tag. Removing the final occurrence of the
+filtered tag returns to All items. Saving a new entry outside the filter also
+returns to All items and selects the new entry.
+
+The sidebar and editor suggestions share the active-entry tag catalog. The catalog
+groups spellings by the filter's comparison and counts each matching entry once.
+The store rebuilds the catalog on snapshot changes and clears it on lock. Only
+the two section expansion flags persist across launches.
+
+Sidebar tag renames and confirmed removals update matching active entries across
+groups in one repository command. A rename to an existing tag merges the two.
+The Rust command checks all targets before mutation and writes only tags and their
+normal entry history checkpoints. The repository attempts one autosave and
+retains the applied batch in memory on a persistence failure.
+
 Save issues `createEntry` or `updateEntry`. In the Rust adapter, every mutation then attempts `CoreVault.save`; explicit Save, Save As and Reload are handled separately. The Rust mutation methods themselves do not autosave, so other consumers must supply their own persistence policy.
 
 `VaultCommandResult.saveFailure` distinguishes an applied mutation whose file write failed from a rejected mutation. An applied creation consumes its draft even if persistence failed; retain the created entry and dirty session for Save retry or Save Copy instead of creating it again. A rejected creation retains the draft for retry. Navigation, Open, Lock and exit guards must continue to protect drafts/unsaved edits.
@@ -147,10 +173,6 @@ Restore uses the saved previous parent when it still exists outside trash,
 otherwise the database root. The store excludes the bin subtree from active
 counts, search, favorites, normal group destinations and automatic icon changes.
 Trashed entries remain inspectable and have Restore/Delete Permanently actions.
-
-Tag input stays verbatim in the editing draft. Split semicolon-delimited input,
-trim each tag and remove empty values only when constructing the saved entry.
-Reformatting after every keystroke can change the next typed value.
 
 ## Entry icons
 

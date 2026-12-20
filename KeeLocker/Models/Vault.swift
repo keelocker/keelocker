@@ -95,6 +95,7 @@ enum VaultFailure: Error, Equatable, Sendable {
 enum VaultCommand: Sendable {
     case createEntry(VaultEntry)
     case updateEntry(VaultEntry)
+    case changeTag(VaultTagChange)
     case deleteEntry(UUID)
     case restoreEntry(UUID)
     case deleteEntryPermanently(UUID)
@@ -108,6 +109,44 @@ enum VaultCommand: Sendable {
     case saveAs(URL)
     case putAttachment(UUID, String, Data)
     case deleteAttachment(UUID, String)
+}
+
+struct VaultTagChange: Sendable {
+    static let favoriteMarker = "KeeLocker:Favorite"
+    static let separators = CharacterSet(charactersIn: ";,\t\r\n")
+    private static let favoriteKey = VaultItem.tagKey(favoriteMarker)
+
+    static func isReserved(_ tag: String) -> Bool {
+        VaultItem.tagKey(tag) == favoriteKey
+    }
+
+    let key: String
+    let replacement: String?
+
+    init?(tag: String, replacement: String?) {
+        key = VaultItem.tagKey(tag)
+        guard !key.isEmpty else { return nil }
+        self.replacement = replacement?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let name = self.replacement {
+            guard !name.isEmpty, name.rangeOfCharacter(from: Self.separators) == nil,
+                  !Self.isReserved(name) else { return nil }
+        }
+    }
+
+    func applied(to tags: [String]) -> [String] {
+        guard tags.contains(where: { $0 != Self.favoriteMarker && VaultItem.tagKey($0) == key }) else {
+            return tags
+        }
+        let replacementKey = replacement.map(VaultItem.tagKey)
+        var inserted = false
+        return tags.compactMap { tag in
+            let tagKey = VaultItem.tagKey(tag)
+            guard tag != Self.favoriteMarker, tagKey == key || tagKey == replacementKey else { return tag }
+            guard !inserted else { return nil }
+            inserted = true
+            return replacement
+        }
+    }
 }
 
 struct AttachmentMetadata: Identifiable, Hashable, Sendable {

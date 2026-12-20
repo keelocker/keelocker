@@ -83,6 +83,41 @@ enum VaultDialogs {
         store.run(rename ? .renameGroup(parent.id, field.stringValue) : .createGroup(parent: parent.id, name: field.stringValue))
     }
 
+    static func changeTag(_ store: VaultStore, tag: VaultTagSummary, rename: Bool) {
+        guard store.canEditTags, let current = store.tagSummaries.first(where: { $0.id == tag.id }) else { return }
+        let session = store.sessionID
+        let revision = store.snapshotRevision
+        let alert = NSAlert()
+        alert.messageText = rename ? "Rename Tag" : "Delete Tag?"
+        let entries = current.count == 1 ? "1 entry" : "\(current.count) entries"
+        let field = NSTextField(string: current.name)
+        if rename {
+            alert.informativeText = "Rename “\(current.name)” on \(entries). Using an existing name merges the tags."
+            field.frame = NSRect(x: 0, y: 0, width: 280, height: 24)
+            field.setAccessibilityLabel("Tag name")
+            alert.accessoryView = field
+            alert.window.initialFirstResponder = field
+            alert.addButton(withTitle: "Rename")
+            alert.addButton(withTitle: "Cancel")
+        } else {
+            alert.informativeText = "Remove “\(current.name)” from \(entries). The entries will be kept."
+            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: "Delete Tag").hasDestructiveAction = true
+        }
+        let confirm: NSApplication.ModalResponse = rename ? .alertFirstButtonReturn : .alertSecondButtonReturn
+        guard alert.runModal() == confirm, store.sessionID == session, store.snapshotRevision == revision,
+              store.canEditTags else { return }
+        guard let change = VaultTagChange(tag: current.name, replacement: rename ? field.stringValue : nil) else {
+            let invalid = NSAlert()
+            invalid.messageText = "Invalid Tag Name"
+            invalid.informativeText = "Enter one non-empty name without commas, semicolons, tabs or line breaks. KeeLocker:Favorite is reserved."
+            invalid.addButton(withTitle: "OK")
+            invalid.runModal()
+            return
+        }
+        store.run(.changeTag(change), session: session)
+    }
+
     static func delete(_ store: VaultStore, command: VaultCommand) {
         guard !store.isLocked, !store.isBusy, !store.hasDraft, store.capabilities.canDelete else { return }
         let session = store.sessionID

@@ -34,6 +34,18 @@ final class MemoryVaultRepository: VaultRepository {
             guard !entry.isRedacted else { throw VaultFailure.invalidOperation }
             guard let i = vault.entries.firstIndex(where: { $0.id == entry.id }) else { throw VaultFailure.invalidOperation }
             vault.entries[i] = committed(entry)
+        case .changeTag(let change):
+            let recycledGroups = vault.recycledGroupIDs
+            for index in vault.entries.indices {
+                let entry = vault.entries[index]
+                guard !recycledGroups.contains(entry.group.id) else { continue }
+                let tags = change.applied(to: entry.tags)
+                guard tags != entry.tags else { continue }
+                versions[entry.id, default: []].insert(entry, at: 0)
+                vault.entries[index].tags = tags
+                vault.entries[index].historyCount = versions[entry.id]?.count ?? 0
+                vault.entries[index].modifiedAt = .now
+            }
         case .deleteEntry(let id):
             try requireWritableEntry(id)
             if vault.recycleBinEnabled {
