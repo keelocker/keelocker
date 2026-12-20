@@ -50,6 +50,71 @@ extension ItemColor {
     }
 }
 
+struct DetailActionOutline: ViewModifier {
+    @Environment(\.pixelLength) private var pixel
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(.primary.opacity(0.12), lineWidth: pixel)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+    }
+}
+
+struct DetailActionButton: View {
+    enum Size { case header, row }
+
+    let title: String
+    let iconName: String
+    var size: Size = .row
+    var precedesDivider = false
+    var tint: Color?
+    var role: ButtonRole?
+    let action: () -> Void
+
+    @State private var hovered = false
+    @Environment(\.pixelLength) private var pixel
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        let side: CGFloat = size == .header ? 40 : 32
+        let highlighted = hovered && isEnabled
+        let neutral: Color = highlighted ? .primary : .secondary
+        Button(role: role, action: action) {
+            Image(systemName: iconName)
+                .font(.system(size: size == .header ? 14 : 13, weight: .regular))
+                .foregroundStyle(role == .destructive ? Color.red : (tint ?? neutral))
+                .frame(width: side, height: side)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(.primary.opacity(highlighted ? 0.11 : 0))
+                .padding(3)
+                // The divider occupies the next button's first pixel, unlike the inset outer stroke.
+                .padding(.trailing, precedesDivider ? -pixel : 0)
+        }
+        .overlay(alignment: .trailing) {
+            if precedesDivider {
+                Rectangle()
+                    .fill(.primary.opacity(0.15))
+                    .frame(width: pixel)
+                    .padding(.vertical, 9)
+                    .padding(.trailing, -pixel)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .onHover { hovered = $0 }
+        .help(title)
+        .accessibilityLabel(title)
+    }
+}
+
 struct PressableButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
