@@ -258,8 +258,14 @@ final class ToolbarHoverUITests: XCTestCase {
             UserDefaults(suiteName: preferences)?.removePersistentDomain(forName: preferences)
         }
 
+        let groupsHeader = app.buttons["sidebar.section.groups"]
+        XCTAssertTrue(groupsHeader.waitForExistence(timeout: 5))
+        groupsHeader.click()
+        XCTAssertTrue(waitForValue("Collapsed", on: groupsHeader))
+
         let sidebarPersonal = app.buttons["sidebar.tag.personal"]
         XCTAssertTrue(sidebarPersonal.waitForExistence(timeout: 5))
+        XCTAssertTrue(sidebarPersonal.isHittable)
         sidebarPersonal.click()
         XCTAssertTrue(app.staticTexts["Tag: personal"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["2 logins"].exists)
@@ -272,12 +278,12 @@ final class ToolbarHoverUITests: XCTestCase {
         app.buttons["Clear tag filter"].click()
         XCTAssertTrue(app.staticTexts["9 logins"].waitForExistence(timeout: 5))
 
+        groupsHeader.click()
         let finance = app.buttons.matching(NSPredicate(
             format: "identifier BEGINSWITH %@ AND label BEGINSWITH %@", "sidebar.group.", "Finance"
         )).firstMatch
         XCTAssertTrue(finance.waitForExistence(timeout: 5))
         finance.click()
-        let groupsHeader = app.buttons["sidebar.section.groups"]
         groupsHeader.click()
         XCTAssertTrue(finance.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["2 logins"].exists)
@@ -345,6 +351,69 @@ final class ToolbarHoverUITests: XCTestCase {
         let suite = "KeeLockerUITests.Sidebar.\(UUID().uuidString)"
         app.launchEnvironment["KEELOCKER_TEST_SIDEBAR_PREFERENCES"] = suite
         return suite
+    }
+
+    func testGroupSelectionAndDisclosureAreIndependentOfSectionVisibility() {
+        let app = XCUIApplication()
+        let preferences = isolateSidebarPreferences(for: app)
+        app.launchArguments = ["--disable-updates", "--demo-vault", "-automaticallyDownloadWebsiteIcons", "NO"]
+        app.launch()
+        defer {
+            app.terminate()
+            UserDefaults(suiteName: preferences)?.removePersistentDomain(forName: preferences)
+        }
+
+        func group(_ name: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(
+                format: "identifier BEGINSWITH %@ AND label BEGINSWITH %@", "sidebar.group.", name
+            )).firstMatch
+        }
+
+        let groups = app.buttons["sidebar.section.groups"]
+        let tags = app.buttons["sidebar.section.tags"]
+        let lock = app.buttons["sidebar.lock"]
+        let root = group("Root")
+        let work = group("Work")
+        let projects = group("Projects")
+        XCTAssertTrue(projects.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(root.frame.minY, groups.frame.maxY)
+        XCTAssertEqual(root.frame.height, 28, accuracy: 1)
+        XCTAssertEqual(work.frame.minX - root.frame.minX, 12, accuracy: 1)
+
+        let workChevron = app.buttons[work.identifier.replacingOccurrences(of: "sidebar.group.", with: "sidebar.disclosure.")]
+        lock.hover()
+        let idle = work.screenshot().pngRepresentation
+        work.hover()
+        let hovered = work.screenshot().pngRepresentation
+        XCTAssertNotEqual(hovered, idle)
+        workChevron.hover()
+        XCTAssertEqual(work.screenshot().pngRepresentation, hovered)
+
+        root.click()
+        XCTAssertTrue(root.isSelected)
+        XCTAssertTrue(app.staticTexts["1 login"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Figma"].exists)
+        XCTAssertFalse(app.staticTexts["Notion"].exists)
+
+        projects.click()
+        XCTAssertTrue(projects.isSelected)
+        XCTAssertTrue(app.staticTexts["Notion"].waitForExistence(timeout: 5))
+        workChevron.click()
+        XCTAssertTrue(projects.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Notion"].exists)
+        XCTAssertFalse(work.isSelected)
+
+        groups.click()
+        XCTAssertTrue(root.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(tags.exists)
+        XCTAssertTrue(lock.exists)
+        XCTAssertTrue(app.staticTexts["Notion"].exists)
+        groups.click()
+        XCTAssertTrue(work.waitForExistence(timeout: 5))
+        XCTAssertFalse(projects.exists)
+        workChevron.click()
+        XCTAssertTrue(projects.waitForExistence(timeout: 5))
+        XCTAssertTrue(projects.isSelected)
     }
 
     func testSidebarSectionStatesSurviveRelaunchAndChevronsAppearOnHover() {

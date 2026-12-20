@@ -137,17 +137,18 @@ struct VaultGroup: Identifiable, Hashable, Sendable {
     var name: String
     var parentID: UUID?
     var path: String
-    var iconName: String = "folder"
     var createdAt: Date?
     var modifiedAt: Date?
 
     var rawValue: String { path }
 
-    static let personal = VaultGroup(id: UUID(), name: "Personal", path: "Personal", iconName: "person.crop.circle")
-    static let work = VaultGroup(id: UUID(), name: "Work", path: "Work", iconName: "briefcase")
-    static let finance = VaultGroup(id: UUID(), name: "Finance", path: "Finance", iconName: "creditcard")
-    static let travel = VaultGroup(id: UUID(), name: "Travel", path: "Travel", iconName: "airplane")
-    static let sampleGroups = [personal, work, finance, travel]
+    static let root = VaultGroup(id: UUID(), name: "Root", path: "Root")
+    static let work = VaultGroup(id: UUID(), name: "Work", parentID: root.id, path: "Root / Work")
+    static let projects = VaultGroup(id: UUID(), name: "Projects", parentID: work.id, path: "Root / Work / Projects")
+    static let personal = VaultGroup(id: UUID(), name: "Personal", parentID: root.id, path: "Root / Personal")
+    static let finance = VaultGroup(id: UUID(), name: "Finance", parentID: root.id, path: "Root / Finance")
+    static let travel = VaultGroup(id: UUID(), name: "Travel", parentID: root.id, path: "Root / Travel")
+    static let sampleGroups = [root, work, projects, personal, finance, travel]
 }
 
 enum ItemColor: String, Hashable, Sendable {

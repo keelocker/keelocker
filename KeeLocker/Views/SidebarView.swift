@@ -57,7 +57,7 @@ struct SidebarView: View {
                                 store.navigate(to: .favorites)
                             }
 
-                            if store.recycleBinEnabled || store.recycleBinID != nil {
+                            if store.showsRecycleBin {
                                 SidebarRow(title: "Recycle Bin", iconName: "trash",
                                            count: store.recycleBinCount,
                                            isSelected: store.sidebarSelection == .recycleBin) {
@@ -124,37 +124,9 @@ struct SidebarView: View {
     }
 
     private var groupTree: some View {
-        let rows = store.visibleGroupRows
-        let stride = SidebarRowLayout.height + SidebarRowLayout.spacing
-        return VStack(spacing: SidebarRowLayout.spacing) {
-            ForEach(rows) { row in
-                groupRow(row)
-                    .transition(reduceMotion ? .identity : .opacity.combined(with: .offset(y: -4)))
-            }
-        }
-        .background {
-            Canvas { context, _ in
-                var branches: [(depth: Int, start: Int)] = []
-                var guides = Path()
-                func finishBranch(_ branch: (depth: Int, start: Int), end: Int) {
-                    let x = 10 + SidebarRowLayout.disclosureWidth / 2
-                        + CGFloat(branch.depth) * SidebarRowLayout.indentation
-                    guides.move(to: CGPoint(x: x, y: CGFloat(branch.start + 1) * stride - SidebarRowLayout.spacing))
-                    guides.addLine(to: CGPoint(x: x, y: CGFloat(end) * stride - SidebarRowLayout.spacing))
-                }
-                for (index, row) in rows.enumerated() {
-                    while let branch = branches.last, row.depth <= branch.depth {
-                        finishBranch(branches.removeLast(), end: index)
-                    }
-                    if row.hasChildren && row.isExpanded {
-                        branches.append((row.depth, index))
-                    }
-                }
-                for branch in branches { finishBranch(branch, end: rows.count) }
-                context.stroke(guides, with: .color(Color.primary.opacity(0.12)), lineWidth: 1)
-            }
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+        ForEach(store.visibleGroupRows) { row in
+            groupRow(row)
+                .transition(reduceMotion ? .identity : .opacity.combined(with: .offset(y: -4)))
         }
     }
 
@@ -164,28 +136,10 @@ struct SidebarView: View {
             if case let .group(current) = store.sidebarSelection { return current.id == group.id }
             return false
         }()
-        let indentation = CGFloat(row.depth) * SidebarRowLayout.indentation
-        return SidebarRow(title: group.name, iconName: group.iconName,
+        return SidebarRow(title: group.name, iconName: "folder",
                           count: store.count(in: group), isSelected: selected,
-                          leadingInset: SidebarRowLayout.disclosureWidth + indentation,
-                          hoverExcludedRange: row.hasChildren
-                            ? (10 + indentation)..<(10 + indentation + SidebarRowLayout.disclosureWidth) : nil) {
+                          branch: (row, { store.toggleGroupExpansion(group.id) })) {
             store.navigate(to: .group(group))
-        }
-        .accessibilityIdentifier("sidebar.group.\(group.id.uuidString)")
-        .help(group.path)
-        .overlay(alignment: .leading) {
-            if row.hasChildren {
-                Button { store.toggleGroupExpansion(group.id) } label: {
-                    Image(systemName: "chevron.right")
-                        .foregroundStyle(selected ? KeeTheme.accent : Color.secondary)
-                        .rotationEffect(.degrees(row.isExpanded ? 90 : 0))
-                }
-                .buttonStyle(GroupDisclosureButtonStyle())
-                .padding(.leading, 10 + indentation)
-                .accessibilityLabel("\(row.isExpanded ? "Collapse" : "Expand") \(group.name)")
-                .accessibilityIdentifier("sidebar.disclosure.\(group.id.uuidString)")
-            }
         }
         .contextMenu { GroupCommands(store: store, group: group) }
         .id(group.id)
@@ -301,26 +255,6 @@ private struct SidebarSectionHeader: View {
     }
 }
 
-private struct GroupDisclosureButtonStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isHovered = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 8, weight: .medium))
-            .frame(width: SidebarRowLayout.disclosureWidth, height: SidebarRowLayout.height)
-            .background {
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(Color.primary.opacity(configuration.isPressed ? 0.14 : (isHovered ? 0.08 : 0)))
-                    .frame(width: SidebarRowLayout.disclosureHighlightWidth, height: 20)
-            }
-            .contentShape(Rectangle())
-            .onHover { isHovered = $0 }
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
-    }
-}
-
 private struct SidebarFooterButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
@@ -342,15 +276,14 @@ private struct SidebarFooterButtonStyle: ButtonStyle {
 }
 
 private enum SidebarRowLayout {
-    static let height: CGFloat = 30
+    static let height: CGFloat = 28
     static let spacing: CGFloat = 2
     static let fontSize: CGFloat = 13
     static let iconWidth: CGFloat = 16
     static let iconToLabelSpacing: CGFloat = 7
+    static let groupLeadingInset: CGFloat = 0.5
     static let indentation: CGFloat = 12
     static let disclosureWidth: CGFloat = 18
-    // A centered 12 pt highlight leaves 3 pt before the folder's icon slot.
-    static let disclosureHighlightWidth: CGFloat = 12
 }
 
 private struct SidebarRow: View {
@@ -358,13 +291,49 @@ private struct SidebarRow: View {
     let iconName: String
     var count: Int? = nil
     var isSelected = false
-    var leadingInset: CGFloat = 0
-    var hoverExcludedRange: Range<CGFloat>? = nil
+    var branch: (row: VaultGroupTreeRow, toggle: () -> Void)? = nil
     let action: () -> Void
 
     @State private var isHovered = false
 
     var body: some View {
+        HStack(spacing: 0) {
+            if let branch {
+                if branch.row.hasChildren {
+                    Button(action: branch.toggle) {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 8, weight: .medium))
+                            .foregroundStyle(isSelected ? KeeTheme.accent : Color.secondary)
+                            .rotationEffect(.degrees(branch.row.isExpanded ? 90 : 0))
+                            .frame(width: SidebarRowLayout.disclosureWidth, height: SidebarRowLayout.height)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressableButtonStyle())
+                    .accessibilityLabel("\(branch.row.isExpanded ? "Collapse" : "Expand") \(title)")
+                    .accessibilityIdentifier("sidebar.disclosure.\(branch.row.id.uuidString)")
+                } else {
+                    Color.clear.frame(width: SidebarRowLayout.disclosureWidth)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+
+                selectionButton
+                    .accessibilityIdentifier("sidebar.group.\(branch.row.id.uuidString)")
+                    .help(branch.row.group.path)
+            } else {
+                selectionButton
+            }
+        }
+        .padding(.leading, branch.map {
+            SidebarRowLayout.groupLeadingInset + CGFloat($0.row.depth) * SidebarRowLayout.indentation
+        } ?? 0)
+        .frame(height: SidebarRowLayout.height)
+        .background(backgroundColor, in: RoundedRectangle(cornerRadius: KeeTheme.Radius.row, style: .continuous))
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+    }
+
+    private var selectionButton: some View {
         Button(action: action) {
             HStack(spacing: SidebarRowLayout.iconToLabelSpacing) {
                 Image(systemName: iconName)
@@ -387,29 +356,18 @@ private struct SidebarRow: View {
                 }
             }
             .foregroundStyle(isSelected ? KeeTheme.accent : Color.primary)
-            .padding(.leading, 10 + leadingInset)
+            .padding(.leading, branch == nil ? 10 : 0)
             .padding(.trailing, 10)
-            .frame(maxWidth: .infinity, minHeight: SidebarRowLayout.height)
-            .background {
-                RoundedRectangle(cornerRadius: KeeTheme.Radius.row, style: .continuous)
-                    .fill(backgroundColor)
-            }
-            .contentShape(RoundedRectangle(cornerRadius: KeeTheme.Radius.row, style: .continuous))
+            .frame(maxWidth: .infinity)
+            .frame(height: SidebarRowLayout.height)
+            .contentShape(Rectangle())
         }
         .buttonStyle(PressableButtonStyle())
-        .onContinuousHover { phase in
-            switch phase {
-            case .active(let location):
-                isHovered = !(hoverExcludedRange?.contains(location.x) ?? false)
-            case .ended:
-                isHovered = false
-            }
-        }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private var backgroundColor: Color {
-        if isSelected { return KeeTheme.accent.opacity(0.14) }
+        if isSelected { return KeeTheme.accent.opacity(isHovered ? 0.18 : 0.14) }
         if isHovered { return Color.primary.opacity(0.055) }
         return .clear
     }

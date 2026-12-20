@@ -140,10 +140,35 @@ final class VaultStoreTests: XCTestCase {
         store.unlock()
         await store.waitForUnlock()
         XCTAssertFalse(store.recycleBinEnabled)
+        XCTAssertFalse(store.showsRecycleBin)
         store.run(.deleteEntry(entry.id))
         await store.waitForOperation()
         XCTAssertTrue(store.items.isEmpty)
         XCTAssertNil(store.recycleBinID)
+    }
+
+    func testDisabledRecycleBinRemainsAccessibleWhileItContainsEntries() async throws {
+        let root = VaultGroup(id: UUID(), name: "Root", path: "Root")
+        let bin = VaultGroup(id: UUID(), name: "Bin", parentID: root.id, path: "Root / Bin")
+        var entry = MockVault.items[0]
+        entry.group = bin
+        let repository = MemoryVaultRepository(vault: Vault(
+            name: "Synthetic", groups: [root, bin], entries: [entry], recycleBinID: bin.id, recycleBinEnabled: false
+        ))
+        let store = VaultStore()
+        store.use(repository)
+        store.unlock()
+        await store.waitForUnlock()
+
+        XCTAssertTrue(store.showsRecycleBin)
+        XCTAssertTrue(store.visibleItems.isEmpty)
+        store.navigate(to: .recycleBin)
+        XCTAssertEqual(store.visibleItems.map(\.id), [entry.id])
+        store.run(.restoreEntry(entry.id))
+        await store.waitForOperation()
+        XCTAssertFalse(store.showsRecycleBin)
+        XCTAssertEqual(store.sidebarSelection, .allItems)
+        XCTAssertEqual(store.visibleItems.first?.group.id, root.id)
     }
 
     func testTrashAutosaveConflictRetainsMutationAndSavesCopy() async throws {
@@ -691,12 +716,17 @@ final class VaultStoreTests: XCTestCase {
         XCTAssertEqual(VaultGroupTree.rows(groups, collapsed: [root.id]).map(\.id), [root.id, secondRoot.id])
     }
 
-    func testGroupCollapseKeepsSelectionVisibleAndNewChildExpandsItsParent() async throws {
+    func testGroupCollapsePreservesSelectionAndNewChildExpandsItsParent() async throws {
         let store = VaultStore(items: MockVault.items)
         let root = try XCTUnwrap(store.rootGroupCreationParent)
+        XCTAssertEqual(store.visibleGroupRows.first?.id, root.id)
+        store.navigate(to: .group(root))
+        XCTAssertEqual(store.visibleItems.map(\.title), ["Figma"])
+        XCTAssertEqual(store.count(in: root), 1)
+
         store.run(.createGroup(parent: root.id, name: "Child"))
         await store.waitForOperation()
-        let child = try XCTUnwrap(store.groups.first { $0.parentID == root.id })
+        let child = try XCTUnwrap(store.groups.first { $0.parentID == root.id && $0.name == "Child" })
         store.run(.createGroup(parent: child.id, name: "Grandchild"))
         await store.waitForOperation()
         let leaf = try XCTUnwrap(store.groups.first { $0.parentID == child.id })
@@ -706,8 +736,14 @@ final class VaultStoreTests: XCTestCase {
 
         store.toggleGroupExpansion(child.id)
         store.toggleGroupExpansion(root.id)
-        XCTAssertEqual(store.sidebarSelection, .group(root))
+        XCTAssertEqual(store.sidebarSelection, .group(leaf))
+        XCTAssertEqual(store.collapsedGroupIDs, [root.id, child.id])
         XCTAssertFalse(store.visibleGroupRows.contains { $0.id == child.id })
+        store.run(.reload)
+        await store.waitForOperation()
+        XCTAssertEqual(store.sidebarSelection, .group(leaf))
+        XCTAssertEqual(store.collapsedGroupIDs, [root.id, child.id])
+
         store.navigate(to: .group(leaf))
         XCTAssertTrue(store.collapsedGroupIDs.isDisjoint(with: [root.id, child.id]))
         XCTAssertTrue(store.visibleGroupRows.contains { $0.id == leaf.id })
