@@ -2,20 +2,20 @@
 IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
 --><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>KeeLocker Updates</title><item>
             <title>0.1.0</title>
-            <pubDate>Sun, 20 Dec 2026 06:14:10 +0000</pubDate>
-            <link>https://github.com/keelocker/keelocker/releases/tag/0.1.0-beta.7</link>
+            <pubDate>Sun, 20 Dec 2026 15:59:45 +0000</pubDate>
+            <link>https://github.com/keelocker/keelocker/releases/tag/0.1.0-beta.8</link>
             <sparkle:channel>beta</sparkle:channel>
-            <sparkle:version>7</sparkle:version>
+            <sparkle:version>8</sparkle:version>
             <sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-            <description sparkle:format="markdown">- Redesigned entry details with a cleaner layout and more intuitive actions.
-- Click a username or password to copy it directly. Reveal passwords and open websites using inline controls.
-- Improved password editing with automatic reveal on focus and masking when focus is lost.
-- Refined button styling, spacing, and visual consistency across entry details and attachment actions.
+            <description sparkle:format="markdown">- Filter entries across all groups by clicking a tag in the sidebar or in an entry’s details. The sidebar shows how many active entries use each tag.
+- Add tags with suggestions from the current vault. Rename or remove a tag across all matching active entries from the sidebar.
+- Jump from an entry’s details to its group. KeeLocker expands the parent folders and scrolls to the selected group.
+- The Groups section now starts at the vault root. Selecting a folder shows its direct entries, and the Groups and Tags sections remember whether they’re expanded. Recycle Bin is now under Vault when enabled or when it contains entries.
 </description>
-            <enclosure url="https://github.com/keelocker/keelocker/releases/download/0.1.0-beta.7/KeeLocker-0.1.0-beta.7-universal.dmg" length="10915547" type="application/octet-stream" sparkle:edSignature="g1pw9FBT97E2Mh8ITtkwMv1mSbft/c8U+yKhNQPqZ2nsovx8sENyHKZQN/QtpLgMxJARzOfGtps1CBEST7lZAA=="></enclosure>
+            <enclosure url="https://github.com/keelocker/keelocker/releases/download/0.1.0-beta.8/KeeLocker-0.1.0-beta.8-universal.dmg" length="11171008" type="application/octet-stream" sparkle:edSignature="b7DSXji3/8Hon/SYsacB9rzPiqQE5MJmrJGMctPWOQGhsmPCmC+JPr4Ze3JfB0HPICgJ/6d8NDarP4ve/l6ACg=="></enclosure>
         </item>
     </channel></rss><!-- sparkle-signatures:
-edSignature: HFcMQxnvyM73AI+NpBm93hTW8Sej+Utu/pU9/mG6E2Ud/aZAT2mbldDQyVGn8W6xizdrsCaxuDCRQfMb2UJvBQ==
-length: 1659
+edSignature: EEiCemxhzrpS4xmr11DM87gInDJ4KLq71KDVu8I23rJ9zrE4PCGpk/hAPq1FGk0FmSeO2xp971NotuV0fCHXCw==
+length: 1916
 -->
