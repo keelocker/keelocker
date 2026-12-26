@@ -826,6 +826,53 @@ fn fixture(dir: &Path, id: bool, chacha: bool, minor: u16, keyfile: bool) -> Pat
 }
 
 #[test]
+fn pause_preserves_unsaved_work_and_conflicts_without_writing_the_draft() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = fixture(dir.path(), true, true, 1, false);
+    let original = fs::read(&p).unwrap();
+    let v = CoreVault::open(path(&p), PASSWORD.into(), None).unwrap();
+    let id = v
+        .create_entry(v.snapshot().unwrap().info.root_id, edit("Pending"))
+        .unwrap();
+    let draft = vec![7; 32];
+    let paused = v.pause(draft.clone()).unwrap();
+    assert!(matches!(v.snapshot(), Err(CoreError::InvalidOperation)));
+    assert_eq!(fs::read(&p).unwrap(), original);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    assert!(matches!(
+        paused.resume("incorrect".into(), None),
+        Err(CoreError::WrongCredentials)
+    ));
+    fs::write(&p, b"external replacement").unwrap();
+    let resumed = paused.resume(PASSWORD.into(), None).unwrap();
+    assert_eq!(resumed.draft_key, draft);
+    assert!(resumed.vault.snapshot().unwrap().info.dirty);
+    assert_eq!(resumed.vault.entry(id).unwrap().title, "Pending");
+    assert_eq!(resumed.vault.save(), Err(CoreError::Conflict));
+    let copy = dir.path().join("saved-copy.kdbx");
+    resumed.vault.save_as(path(&copy)).unwrap();
+    let db = Database::parse(&fs::read(copy).unwrap(), key()).unwrap();
+    assert!(db.meta.custom_data.is_empty());
+    assert_eq!(fs::read(&p).unwrap(), b"external replacement");
+}
+
+#[test]
+fn pause_requires_original_key_file_or_session_material() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = fixture(dir.path(), false, false, 1, true);
+    let keyfile = Some(path(&dir.path().join("test.key")));
+    let v = CoreVault::open(path(&p), PASSWORD.into(), keyfile.clone()).unwrap();
+    let material = v.key_material().unwrap();
+    let paused = v.pause(vec![1; 32]).unwrap();
+    assert!(paused.resume(PASSWORD.into(), None).is_err());
+    assert!(paused.resume_with_key_material(vec![0; 36]).is_err());
+    let resumed = paused.resume_with_key_material(material).unwrap();
+    assert!(!resumed.vault.snapshot().unwrap().info.dirty);
+    assert_eq!(resumed.draft_key, [1; 32]);
+    assert!(paused.resume(PASSWORD.into(), keyfile).is_ok());
+}
+
+#[test]
 fn lifecycle_and_atomic_conflict() {
     let dir = tempfile::tempdir().unwrap();
     let p = fixture(dir.path(), true, false, 1, false);

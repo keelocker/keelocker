@@ -87,6 +87,12 @@ pairing for that store but makes requests return `locked`; it invalidates every
 outstanding entry selection through the normal session generation. Quit loses all
 pairings. Revocation and disabling also invalidate requests awaiting entry reads.
 
+Automatic locking follows the same pairing rules. The app checks the macOS idle
+deadline before processing a request, after the approval dialog and after an
+asynchronous entry read. Browser polling never extends the deadline. An admitted
+save can finish behind the locked UI. No new browser reads are authorized while
+it finishes. After unlocking, a resumed draft or dirty edit still returns `busy`.
+
 Requests return `busy` while a store is saving/loading, dirty, editing a draft,
 reporting an operation failure, or inspecting entry history/attachments or backups.
 The extension cannot bypass native password/Touch ID unlock or mutate entries.

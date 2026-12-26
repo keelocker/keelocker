@@ -16,6 +16,9 @@ final class MemoryVaultRepository: VaultRepository {
 
     func load(password: String, keyFile: URL?) async throws -> Vault { vault }
 
+    func pause(draft: VaultDraft?) { vault.resumedDraft = draft }
+    func acceptResume() { vault.resumedDraft = nil }
+
     func entry(_ id: UUID) async throws -> VaultEntry {
         guard let entry = vault.entries.first(where: { $0.id == id }) else { throw VaultFailure.invalidOperation }
         return entry

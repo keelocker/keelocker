@@ -552,6 +552,37 @@ final class QuickUnlockTests: XCTestCase {
         store.lock()
     }
 
+    func testAutoLockCancelsLateBiometricsWithoutLosingPausedDraft() async throws {
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/interop.kdbx")
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".kdbx")
+        try FileManager.default.copyItem(at: fixture, to: copy)
+        defer { try? FileManager.default.removeItem(at: copy) }
+        let storage = SyntheticKeyStorage()
+        let store = VaultStore(quickUnlock: SessionQuickUnlock(storage: storage))
+        store.openFile(copy)
+        store.unlock(password: "fixture-password")
+        await store.waitForUnlock()
+        store.addItem()
+        store.editor.draft.item.title = "Paused synthetic edit"
+        store.autoLock()
+        XCTAssertTrue(store.canQuickUnlock)
+        await storage.suspendNextRead()
+        store.unlockWithTouchID()
+        while !(await storage.readIsWaiting()) { await Task.yield() }
+        store.autoLock()
+        await storage.resumeRead()
+        for _ in 0..<10 { await Task.yield() }
+        XCTAssertTrue(store.isLocked)
+        XCTAssertTrue(store.items.isEmpty)
+        XCTAssertTrue(store.hasPausedChanges)
+        store.unlockWithTouchID()
+        await store.waitForUnlock()
+        XCTAssertEqual(store.state, .unlocked)
+        XCTAssertTrue(store.hasDraft)
+        XCTAssertEqual(store.editor.draft.item.title, "Paused synthetic edit")
+        store.lock()
+    }
+
     func testRustBridgeQuickUnlockIncludesKeyFileAndCanSaveNormally() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

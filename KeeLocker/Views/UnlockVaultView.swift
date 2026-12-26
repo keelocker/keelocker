@@ -30,9 +30,11 @@ struct UnlockVaultView: View {
             HStack {
                 Button(keyFile?.lastPathComponent ?? "Choose Key File…") {
                     let panel = NSOpenPanel()
+                    let session = store.sessionID
+                    VaultDialogs.track(panel)
                     panel.canChooseDirectories = false
                     panel.allowsMultipleSelection = false
-                    if panel.runModal() == .OK { keyFile = panel.url }
+                    if panel.runModal() == .OK, session == store.sessionID { keyFile = panel.url }
                 }
                 if keyFile != nil { Button("Remove") { keyFile = nil } }
             }

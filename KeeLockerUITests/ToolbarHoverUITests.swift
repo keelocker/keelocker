@@ -4,6 +4,36 @@ import Carbon
 
 @MainActor
 final class ToolbarHoverUITests: XCTestCase {
+    func testAutoLockHidesDraftAndResumesUnfinishedTags() {
+        useASCIIKeyboard()
+        let app = XCUIApplication()
+        let id = UUID().uuidString
+        app.launchArguments = ["--disable-updates", "--demo-vault", "--ignore-last-vault", "-automaticallyDownloadWebsiteIcons", "NO"]
+        app.launchEnvironment["KEELOCKER_TEST_LOCK_ID"] = id
+        app.launch()
+        app.activate()
+        defer { app.terminate() }
+
+        let add = app.buttons["toolbar.add"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        add.click()
+        let input = app.textFields["entry.tagInput"]
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.click()
+        input.typeText("123")
+        XCTAssertTrue(waitForValue("123", on: input))
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name("KeeLockerUITests.Lock." + id), object: nil, userInfo: nil, deliverImmediately: true)
+        XCTAssertTrue(app.staticTexts["KeeLocker is locked"].waitForExistence(timeout: 5))
+        XCTAssertFalse(input.exists)
+        XCTAssertFalse(app.buttons["sidebar.lock"].exists)
+        app.buttons["Unlock vault"].click()
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForValue("123", on: input))
+        app.buttons["Cancel"].click()
+        XCTAssertTrue(app.buttons["sidebar.lock"].waitForExistence(timeout: 5))
+    }
+
     func testUpdateChannelSettingsLight() {
         updateChannelSettings(appearance: "light")
     }

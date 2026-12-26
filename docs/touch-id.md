@@ -2,8 +2,11 @@
 
 Enter the master credentials after launch, then use Touch ID after Lock until
 the process quits. Touch ID enrollment
-is automatic after a successful password unlock on supported hardware. Lock clears
-the UI and Rust database/key; only encrypted cached key material survives in RAM.
+is automatic after a successful password unlock on supported hardware. Normal
+Lock clears the UI and Rust database/key. The biometric cache retains encrypted
+key material in RAM. [Automatic locking](architecture.md#automatic-locking) can
+also preserve pending edits. Touch ID must authenticate the in-memory KDBX
+and pass the same registration and canonical identity checks before resuming.
 After Quit, crash or restart, the master credentials are required again. There is
 no multi-day timer or persistent credential cache.
 

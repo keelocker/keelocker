@@ -12,8 +12,8 @@ final class BrowserIntegrationTests: XCTestCase {
         return value
     }
 
-    private func connected(_ store: VaultStore) async -> BrowserIntegration {
-        let integration = BrowserIntegration(approval: { _, _, _ in store }, start: { _ in nil })
+    private func connected(_ store: VaultStore, checkIdle: @escaping @MainActor () -> Void = {}) async -> BrowserIntegration {
+        let integration = BrowserIntegration(approval: { _, _, _ in store }, start: { _ in nil }, checkIdle: checkIdle)
         integration.register(store)
         integration.setEnabled(true)
         await integration.waitForStartup()
@@ -126,6 +126,34 @@ final class BrowserIntegrationTests: XCTestCase {
         store.openDemo()
         let switched = await integration.handle(request(.status))
         XCTAssertEqual(switched.result, .unpaired)
+    }
+
+    func testAutoLockDeniesBrowserAndInvalidatesEveryPreviousSelection() async throws {
+        let store = VaultStore(items: [entry()])
+        var idle = VaultAutoLock.idleTimeout - 1
+        let monitor = VaultAutoLock(idleSeconds: { idle }) { [store] }
+        let integration = await connected(store, checkIdle: monitor.checkIdle)
+        let origin = "https://example.com"
+        let found = await integration.handle(request(.find, origin: origin))
+        let selection = try XCTUnwrap(found.matches?.first?.selection)
+        idle = VaultAutoLock.idleTimeout
+        for command in [BrowserCommand.status, .find, .details, .field, .copyField, .credential, .username] {
+            let response = await integration.handle(request(command, origin: command == .status ? nil : origin,
+                selection: [.status, .find].contains(command) ? nil : selection,
+                field: [.field, .copyField].contains(command) ? "password" : nil))
+            XCTAssertEqual(response.result, .locked)
+            XCTAssertNil(response.matches)
+            XCTAssertNil(response.entry)
+            XCTAssertNil(response.value)
+            XCTAssertNil(response.credential)
+        }
+        idle = 0
+        store.unlock()
+        await store.waitForUnlock()
+        let stale = await integration.handle(request(.credential, origin: origin, selection: selection))
+        XCTAssertEqual(stale.result, .stale)
+        let fresh = await integration.handle(request(.find, origin: origin))
+        XCTAssertEqual(fresh.matches?.count, 1)
     }
 
     func testDetailsProtectSecretsRotateSelectionsAndCopyThroughTheApp() async throws {
@@ -294,7 +322,7 @@ final class BrowserIntegrationTests: XCTestCase {
             let pending = Task { await integration.handle(request(command, origin: "https://example.com", selection: selection, field: "password")) }
             for _ in 0..<100 where repository.continuation == nil { await Task.yield() }
             let continuation = try XCTUnwrap(repository.continuation)
-            if revoke { integration.revokeConnections() } else { store.lock() }
+            if revoke { integration.revokeConnections() } else { store.autoLock() }
             continuation.resume()
             let response = await pending.value
             XCTAssertEqual(response.result, .stale)
@@ -303,6 +331,30 @@ final class BrowserIntegrationTests: XCTestCase {
             XCTAssertNil(response.entry)
             XCTAssertNil(response.value)
         }
+    }
+
+    func testIdleDeadlineReachedDuringBrowserReadSuppressesTheResult() async throws {
+        let repository = DelayedBrowserRepository(item: entry())
+        let store = VaultStore()
+        store.use(repository)
+        store.unlock()
+        await store.waitForUnlock()
+        var idle = VaultAutoLock.idleTimeout - 1
+        let monitor = VaultAutoLock(idleSeconds: { idle }) { [store] }
+        let integration = await connected(store, checkIdle: monitor.checkIdle)
+        let origin = "https://example.com"
+        let matches = await integration.handle(request(.find, origin: origin))
+        let selection = try XCTUnwrap(matches.matches?.first?.selection)
+        repository.delays = true
+        let pending = Task { await integration.handle(request(.credential, origin: origin, selection: selection)) }
+        for _ in 0..<100 where repository.continuation == nil { await Task.yield() }
+        let continuation = try XCTUnwrap(repository.continuation)
+        idle = VaultAutoLock.idleTimeout
+        continuation.resume()
+        let response = await pending.value
+        XCTAssertEqual(response.result, .stale)
+        XCTAssertNil(response.credential)
+        XCTAssertTrue(store.isLocked)
     }
 
     func testNewSearchInvalidatesPendingDetailRead() async throws {

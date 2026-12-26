@@ -4,7 +4,7 @@ import KeeLockerBrowserProtocol
 
 @MainActor
 final class BrowserIntegration: ObservableObject {
-    static let shared = BrowserIntegration()
+    static let shared = BrowserIntegration(checkIdle: { VaultAutoLock.shared.checkIdle() })
     typealias Approval = @MainActor (String, String, [VaultStore]) -> VaultStore?
     typealias Start = @Sendable (@escaping BrowserServer.Handler) throws -> BrowserServer?
 
@@ -19,6 +19,7 @@ final class BrowserIntegration: ObservableObject {
     private var startTask: Task<Void, Never>?
     private let approval: Approval
     private let start: Start
+    private let checkIdle: @MainActor () -> Void
     private let copy: @MainActor (String) -> Bool
 
     private final class WeakStore {
@@ -42,8 +43,10 @@ final class BrowserIntegration: ObservableObject {
     }
 
     init(approval: Approval? = nil, start: @escaping Start = BrowserIntegration.startServer,
+         checkIdle: @escaping @MainActor () -> Void = {},
          copy: @escaping @MainActor (String) -> Bool = { ClipboardOwner.shared.copy($0) }) {
         self.approval = approval ?? Self.confirmConnection
+        self.checkIdle = checkIdle
         self.start = start
         self.copy = copy
     }
@@ -113,6 +116,7 @@ final class BrowserIntegration: ObservableObject {
         func reply(_ result: BrowserResult) -> BrowserResponse { BrowserResponse(id: request.id, result: result) }
         guard isEnabled else { return reply(.unavailable) }
         guard request.isValid, ["Chrome", "Firefox"].contains(request.browser) else { return reply(.invalidRequest) }
+        checkIdle()
         let key = SHA256.hash(data: Data(request.token.utf8)).map { String(format: "%02x", $0) }.joined()
 
         if request.command == .pair {
@@ -133,6 +137,7 @@ final class BrowserIntegration: ObservableObject {
             isConfirming = true
             let store = approval(request.browser!, request.pairingCode, candidates)
             isConfirming = false
+            checkIdle()
             guard capturedGeneration == generation, isEnabled, deadline > .now else { return reply(.stale) }
             guard let store, let session = sessions[ObjectIdentifier(store)],
                   session == (store.browserVaultIdentity, store.sessionID), !store.isLocked else {
@@ -199,7 +204,9 @@ final class BrowserIntegration: ObservableObject {
         let capturedGeneration = generation
         let readStartedAt = Date.now
         let entry = await store.browserEntry(id: grant.entryID, origin: origin, session: grant.session, revision: grant.revision)
+        checkIdle()
         guard capturedGeneration == generation, isEnabled, grant.expires > .now,
+              !store.isLocked, grant.session == store.sessionID, grant.revision == store.snapshotRevision,
               clients[key]?.vaultIdentity == store.browserVaultIdentity,
               clients[key]?.search == client.search else { return reply(.stale) }
         guard let entry else { return reply(.stale) }
@@ -295,7 +302,7 @@ final class BrowserIntegration: ObservableObject {
             picker.addItem(withTitle: "\(index + 1). \(store.vaultName)\(file)")
         }
         alert.accessoryView = picker
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        guard VaultDialogs.present(alert) == .alertFirstButtonReturn else { return nil }
         return stores[picker.indexOfSelectedItem]
     }
 }

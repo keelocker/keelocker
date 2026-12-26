@@ -145,6 +145,17 @@ Keep those distribution notices included when changing app packaging.
 
 ## Native UI checks
 
+For [automatic locking](architecture.md#automatic-locking), run the Swift store,
+browser and Quick Unlock tests, Rust pause regressions and
+`testAutoLockHidesDraftAndResumesUnfinishedTags`. The Debug demo receives a
+unique distributed test notification so it can exercise the real observer
+without broadcasting a system lock to other apps. For a host check use a
+temporary synthetic vault, pair the browser, leave an entry unfinished and
+try each trigger separately. Wait five minutes without input, put the Mac to
+sleep, lock the screen and switch users. Verify that every window requires
+unlock, the old browser selection is unusable, the draft resumes and cancelling
+it leaves the file unchanged. Switching apps alone should leave the vault open.
+
 Run the UI target explicitly when relevant:
 
 ```sh

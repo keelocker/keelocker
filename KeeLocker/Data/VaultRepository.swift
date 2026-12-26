@@ -17,6 +17,8 @@ protocol VaultRepository: AnyObject {
     func history(_ id: UUID) async throws -> [VaultEntry]
     func attachment(_ id: UUID, name: String) async throws -> Data
     func replaceEntries(_ entries: [VaultEntry])
+    func pause(draft: VaultDraft?)
+    func acceptResume()
     func lock()
 }
 
@@ -33,5 +35,7 @@ extension VaultRepository {
     func history(_ id: UUID) async throws -> [VaultEntry] { [] }
     func attachment(_ id: UUID, name: String) async throws -> Data { throw VaultFailure.invalidOperation }
     func replaceEntries(_ entries: [VaultEntry]) {}
+    func pause(draft: VaultDraft?) { lock() }
+    func acceptResume() {}
     func lock() {}
 }

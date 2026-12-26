@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Darwin
 
@@ -37,6 +38,15 @@ final class RustVaultRepository: VaultRepository {
     let supportsRecovery = true
     private var url: URL
     private var session: CoreVault?
+    private struct Paused: Sendable {
+        let vault: CorePausedVault
+        let draft: AES.GCM.SealedBox?
+    }
+    private enum Pause: Sendable {
+        case sealed(Paused)
+        case retry(CoreVault, VaultDraft?)
+    }
+    private var pending: Task<Pause, Never>?
     private var generation = UUID()
     private let loadAdmission: VaultLoadAdmission
     private let opening: any RustVaultOpening
@@ -55,16 +65,66 @@ final class RustVaultRepository: VaultRepository {
 
     func load(password: String, keyFile: URL?) async throws -> Vault {
         let opening = opening
-        return try await load { path in
-            try opening.open(path: path, password: password, keyFile: keyFile?.path)
+        return try await load { path, paused in
+            if let paused { return try paused.resume(password: password, keyFile: keyFile?.path) }
+            let opened = try opening.open(path: path, password: password, keyFile: keyFile?.path)
+            return CoreResumedVault(vault: opened, draftKey: Data())
         }
     }
 
     func load(keyMaterial: Data) async throws -> Vault {
         let opening = opening
-        return try await load { path in
-            try opening.open(path: path, keyMaterial: keyMaterial)
+        return try await load { path, paused in
+            if let paused { return try paused.resumeWithKeyMaterial(material: keyMaterial) }
+            let opened = try opening.open(path: path, keyMaterial: keyMaterial)
+            return CoreResumedVault(vault: opened, draftKey: Data())
         }
+    }
+
+    func pause(draft: VaultDraft?) {
+        guard let session else { return }
+        self.session = nil
+        pending = Self.seal(session, draft: draft)
+    }
+
+    // Keep the encrypted original through cancelled authentication, stale
+    // registrations and late opens. Only the store can accept a resumed session.
+    func acceptResume() { pending = nil }
+
+    private nonisolated static func seal(_ session: CoreVault, draft: VaultDraft?) -> Task<Pause, Never> {
+        Task.detached(priority: .userInitiated) {
+            do {
+                // Only a fixed-size, single-use key goes in the in-memory KDBX.
+                // A large draft must not exhaust the vault's XML/attachment budget.
+                var keyBytes = Data()
+                defer { keyBytes.resetBytes(in: 0..<keyBytes.count) }
+                var sealed: AES.GCM.SealedBox?
+                if let draft {
+                    let key = SymmetricKey(size: .bits256)
+                    var bytes = try JSONEncoder().encode(draft)
+                    defer { bytes.resetBytes(in: 0..<bytes.count) }
+                    sealed = try AES.GCM.seal(bytes, using: key)
+                    keyBytes = key.withUnsafeBytes { Data($0) }
+                }
+                return .sealed(Paused(vault: try session.pause(draftKey: keyBytes), draft: sealed))
+            } catch {
+                // A failed pause never authorizes a disk reopen over unsaved work.
+                return .retry(session, draft)
+            }
+        }
+    }
+
+    private func pausedVault(request: UUID) async throws -> Paused? {
+        guard let pending else { return nil }
+        var result = await pending.value
+        guard !Task.isCancelled, request == generation else { throw CancellationError() }
+        if case let .retry(session, draft) = result {
+            let retry = Self.seal(session, draft: draft)
+            self.pending = retry
+            result = await retry.value
+        }
+        guard case let .sealed(paused) = result else { throw VaultFailure.unsupportedDatabase }
+        return paused
     }
 
     func keyMaterial() async throws -> Data {
@@ -113,7 +173,7 @@ final class RustVaultRepository: VaultRepository {
         }
     }
 
-    private func load(_ open: @escaping @Sendable (String) throws -> CoreVault) async throws -> Vault {
+    private func load(_ open: @escaping @Sendable (String, CorePausedVault?) throws -> CoreResumedVault) async throws -> Vault {
         try Task.checkCancellation()
         try await resolveSelection()
         if let loadRequest { loadAdmission.cancel(loadRequest) }
@@ -128,19 +188,21 @@ final class RustVaultRepository: VaultRepository {
         do {
             try await loadAdmission.acquire(admission)
             guard !Task.isCancelled, generation == request else { throw CancellationError() }
+            let paused = try await pausedVault(request: request)
+            guard !Task.isCancelled, generation == request else { throw CancellationError() }
             let opened = try await Task.detached(priority: .userInitiated) {
-                try open(admission.path)
+                try open(admission.path, paused?.vault)
             }.value
             do {
                 guard !Task.isCancelled, generation == request else { throw CancellationError() }
-                let vault = try await snapshot(opened)
+                let vault = try await snapshot(opened, draft: paused?.draft)
                 guard !Task.isCancelled, generation == request else { throw CancellationError() }
-                session = opened
+                session = opened.vault
                 if let canonicalURL = vault.fileURL { url = canonicalURL }
                 return vault
             } catch {
                 // Keep admission until the late session has released its data.
-                await Task.detached { opened.lock() }.value
+                await Task.detached { opened.vault.lock() }.value
                 throw error
             }
         } catch {
@@ -314,8 +376,19 @@ final class RustVaultRepository: VaultRepository {
         catch { throw Self.failure(error) }
     }
 
-    private func snapshot(_ session: CoreVault) async throws -> Vault {
-        try await Task.detached { try Self.map(session.snapshot()) }.value
+    private func snapshot(_ opened: CoreResumedVault, draft: AES.GCM.SealedBox?) async throws -> Vault {
+        try await Task.detached {
+            var vault = try Self.map(opened.vault.snapshot())
+            if let draft {
+                guard opened.draftKey.count == 32 else { throw VaultFailure.corruptedDatabase }
+                var bytes = try AES.GCM.open(draft, using: SymmetricKey(data: opened.draftKey))
+                defer { bytes.resetBytes(in: 0..<bytes.count) }
+                vault.resumedDraft = try JSONDecoder().decode(VaultDraft.self, from: bytes)
+            } else if !opened.draftKey.isEmpty {
+                throw VaultFailure.corruptedDatabase
+            }
+            return vault
+        }.value
     }
 
     nonisolated private static func edit(_ item: VaultEntry) -> CoreEntryEdit {

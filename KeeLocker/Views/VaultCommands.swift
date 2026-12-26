@@ -26,12 +26,37 @@ enum AttachmentImport {
 // Platform commands live here; the repository only receives domain commands.
 @MainActor
 enum VaultDialogs {
+    private static weak var modalAlert: NSAlert?
+    private static let panels = NSHashTable<NSSavePanel>.weakObjects()
+
+    static func track(_ panel: NSSavePanel) {
+        panels.add(panel)
+    }
+
+    static func present(_ alert: NSAlert) -> NSApplication.ModalResponse {
+        modalAlert = alert
+        defer { modalAlert = nil }
+        return alert.runModal()
+    }
+
+    static func dismissForAutoLock() {
+        for panel in panels.allObjects where panel.isVisible { panel.cancel(nil) }
+        if let modalAlert, NSApp.modalWindow === modalAlert.window { NSApp.abortModal() }
+    }
+
     static func mayLeave(_ store: VaultStore) -> Bool {
+        if store.hasPausedChanges {
+            let alert = NSAlert()
+            alert.messageText = "Unlock to finish your changes"
+            alert.informativeText = "Save or discard your changes before leaving this vault."
+            _ = present(alert)
+            return false
+        }
         if store.isBusy || store.hasDraft {
             let alert = NSAlert()
             alert.messageText = store.isBusy ? "Please wait for the operation to finish." : "Finish editing this item first."
             alert.informativeText = "Save or cancel your current edit before leaving this vault."
-            alert.runModal()
+            _ = present(alert)
             return false
         }
         guard store.isDirty else { return true }
@@ -40,12 +65,14 @@ enum VaultDialogs {
         alert.informativeText = "Choose Cancel and use File → Save to keep your changes."
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Discard Changes")
-        return alert.runModal() == .alertSecondButtonReturn
+        let session = store.sessionID
+        return present(alert) == .alertSecondButtonReturn && store.sessionID == session
     }
 
     static func saveAs(_ store: VaultStore) {
         guard !store.isBusy, !store.hasDraft else { return }
         let panel = NSSavePanel()
+        track(panel)
         panel.allowedContentTypes = [UTType(filenameExtension: "kdbx") ?? .data]
         panel.nameFieldStringValue = (store.fileURL?.deletingPathExtension().lastPathComponent ?? "Vault") + " copy.kdbx"
         let session = store.sessionID
@@ -75,9 +102,10 @@ enum VaultDialogs {
         // Keep external reloads pending while the name is being edited. Start
         // the command before releasing the draft guard so a pending refresh
         // cannot interrupt Create/Rename or replace its source snapshot.
-        store.hasDraft = true
-        defer { store.hasDraft = false }
-        guard alert.runModal() == .alertFirstButtonReturn, !store.isLocked, !store.isBusy,
+        let session = store.sessionID
+        store.isEditingGroup = true
+        defer { if store.sessionID == session { store.isEditingGroup = false } }
+        guard present(alert) == .alertFirstButtonReturn, store.sessionID == session, !store.isLocked, !store.isBusy,
               store.groups.contains(where: { $0.id == parent.id }),
               !field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         store.run(rename ? .renameGroup(parent.id, field.stringValue) : .createGroup(parent: parent.id, name: field.stringValue))
@@ -105,7 +133,7 @@ enum VaultDialogs {
             alert.addButton(withTitle: "Delete Tag").hasDestructiveAction = true
         }
         let confirm: NSApplication.ModalResponse = rename ? .alertFirstButtonReturn : .alertSecondButtonReturn
-        guard alert.runModal() == confirm, store.sessionID == session, store.snapshotRevision == revision,
+        guard present(alert) == confirm, store.sessionID == session, store.snapshotRevision == revision,
               store.canEditTags else { return }
         guard let change = VaultTagChange(tag: current.name, replacement: rename ? field.stringValue : nil) else {
             let invalid = NSAlert()
@@ -155,7 +183,7 @@ enum VaultDialogs {
         if store.fileURL != nil { alert.informativeText += " The vault file will be saved immediately." }
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: entryDeletion ? (permanent ? "Delete Permanently" : "Move to Recycle Bin") : "Delete")
-        if alert.runModal() == .alertSecondButtonReturn, revision == store.snapshotRevision {
+        if present(alert) == .alertSecondButtonReturn, revision == store.snapshotRevision {
             store.run(command, session: session)
         }
     }
@@ -281,6 +309,7 @@ struct EntryFilesAndHistory: View {
     private func add() {
         let session = store.sessionID
         let panel = NSOpenPanel()
+        VaultDialogs.track(panel)
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -306,6 +335,7 @@ struct EntryFilesAndHistory: View {
         guard !store.isLocked, !store.isBusy, !working, store.inspectedEntryID == id else { return }
         let session = store.sessionID
         let panel = NSSavePanel()
+        VaultDialogs.track(panel)
         panel.nameFieldStringValue = URL(fileURLWithPath: name).lastPathComponent
         panel.message = "Attachments are exported as plaintext. Choose a new filename; existing files are never replaced."
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -369,7 +399,9 @@ struct GroupCommands: View {
 struct VaultWindowGuard: NSViewRepresentable {
     let store: VaultStore
     func makeNSView(context: Context) -> GuardView { GuardView(store: store) }
-    func updateNSView(_ view: GuardView, context: Context) { view.window?.isDocumentEdited = store.isDirty || store.hasDraft }
+    func updateNSView(_ view: GuardView, context: Context) {
+        view.window?.isDocumentEdited = store.isDirty || store.hasDraft || store.hasPausedChanges
+    }
 
     final class GuardView: NSView, NSWindowDelegate {
         let store: VaultStore
@@ -404,6 +436,7 @@ final class VaultApplicationDelegate: NSObject, NSApplicationDelegate {
     static var guards: [WeakGuard] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        VaultAutoLock.shared.start()
         AppUpdater.shared.start()
     }
 
@@ -424,7 +457,7 @@ final class VaultApplicationDelegate: NSObject, NSApplicationDelegate {
             guard confirm(store) else { return false }
         }
         // Native confirmation dialogs run a nested event loop.
-        guard zip(stores, sessions).allSatisfy({ $0.sessionID == $1 && !$0.isBusy && !$0.hasDraft }) else { return false }
+        guard zip(stores, sessions).allSatisfy({ $0.sessionID == $1 && !$0.isBusy && !$0.hasDraft && !$0.hasPausedChanges }) else { return false }
         guard zip(stores, revisions).allSatisfy({ $0.snapshotRevision == $1 }),
               zip(stores, dirtyStates).allSatisfy({ $0.isDirty == $1 }) else { return false }
         for store in stores { store.lock() }

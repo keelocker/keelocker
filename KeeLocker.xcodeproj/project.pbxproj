@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		AF2000000000000000000001 /* VaultAutoLock.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF2000000000000000000001; };
         AF1000000000000000000001 = {isa = PBXBuildFile; fileRef = BF1000000000000000000001; };
         AF1000000000000000000002 = {isa = PBXBuildFile; productRef = EF1000000000000000000001; };
         AF1000000000000000000003 = {isa = PBXBuildFile; fileRef = BF1000000000000000000003; };
@@ -73,6 +74,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		BF2000000000000000000001 /* VaultAutoLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeeLocker/Data/macOS/VaultAutoLock.swift; sourceTree = SOURCE_ROOT; };
         BF1000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeeLocker/Updates/AppUpdater.swift; sourceTree = SOURCE_ROOT; };
         BF1000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeeLockerTests/AppUpdateTests.swift; sourceTree = SOURCE_ROOT; };
         BB1000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeeLocker/Browser/BrowserIntegration.swift; sourceTree = SOURCE_ROOT; };
@@ -181,6 +183,7 @@
 				BD0000000000000000000000,
 				BD0000000000000000000001,
 				BE0000000000000000000001 /* ClipboardOwner.swift */,
+				BF2000000000000000000001 /* VaultAutoLock.swift */,
 				BE0000000000000000000006 /* IconImageImport.swift */,
                 BE0000000000000000000008 /* FaviconDownloader.swift */,
                 BE000000000000000000000A /* VaultRecovery.swift */,
@@ -433,6 +436,7 @@
 				AD0000000000000000000000,
 				AD0000000000000000000001,
 				AE0000000000000000000001 /* ClipboardOwner.swift in Sources */,
+				AF2000000000000000000001 /* VaultAutoLock.swift in Sources */,
 				AE0000000000000000000006 /* IconImageImport.swift in Sources */,
                 AE0000000000000000000008 /* FaviconDownloader.swift in Sources */,
                 AE000000000000000000000A /* VaultRecovery.swift in Sources */,

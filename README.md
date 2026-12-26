@@ -50,6 +50,17 @@ entry stays a draft until **Save**; **Cancel** leaves the file untouched.
 KeeLocker remembers the last selected vault's path, but never saves the master
 password in preferences. An editable in-memory demo is also available.
 
+KeeLocker locks every vault window after **five minutes without input on your
+Mac**, when the Mac goes to sleep, and when you lock the screen or switch users.
+Typing or moving the pointer in another app counts as activity. Browser requests
+do not reset the timer. A connected browser loses access until you unlock again.
+
+Unlock with the original vault credentials or session Touch ID to resume an
+unfinished entry or retry a failed save. Auto-lock keeps this work in memory
+without saving it to the vault. Finish or discard it before closing the window,
+switching vaults or quitting. Force Quit or a crash loses pending work.
+See [automatic locking](docs/architecture.md#automatic-locking) for memory limits.
+
 On a Mac with Touch ID and Secure Enclave, a successful password unlock prepares
 Touch ID automatically. Cancelling enrollment leaves the vault open. After
 **Lock**, choose **Unlock with Touch ID**. Quit or restart clears the encrypted
