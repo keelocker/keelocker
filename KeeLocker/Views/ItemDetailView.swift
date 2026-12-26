@@ -16,7 +16,7 @@ struct ItemDetailView: View {
     let onSelectTag: ((String) -> Void)?
     let onSelectGroup: ((VaultGroup) -> Void)?
     @Binding private var draft: ItemEditingDraft
-    @State private var isEditing = false
+    private var isEditing: Bool { isNew || (hasDraft && draft.item.id == item.id) }
     @State private var headerWidth: CGFloat = 0
     @State private var showsPassword = false
     @State private var copiedValue: CopiedValue?
@@ -36,7 +36,7 @@ struct ItemDetailView: View {
 
     init(item: Binding<VaultItem>, canEdit: Bool = true, canFavorite: Bool = true,
          hasDraft: Binding<Bool> = .constant(false), isNew: Bool = false,
-         draft: Binding<ItemEditingDraft> = .constant(ItemEditingDraft()), resumeEditing: Bool = false,
+         draft: Binding<ItemEditingDraft> = .constant(ItemEditingDraft()),
          onSave: ((VaultItem) async -> Bool)? = nil,
          onBeginEditing: (() -> Bool)? = nil, onCancel: (() -> Void)? = nil,
          customIcons: [VaultCustomIcon] = [], availableTags: [VaultTagSummary] = [],
@@ -55,7 +55,6 @@ struct ItemDetailView: View {
         self.onSelectTag = onSelectTag
         self.onSelectGroup = onSelectGroup
         _draft = draft
-        _isEditing = State(initialValue: isNew || resumeEditing)
     }
 
     private var presentedItem: VaultItem {
@@ -218,7 +217,6 @@ struct ItemDetailView: View {
                 invalidateIconImport()
                 showsIconPicker = false
                 draft = ItemEditingDraft()
-                isEditing = false
                 if let onCancel { onCancel() }
                 else { hasDraft = false }
             }
@@ -228,17 +226,11 @@ struct ItemDetailView: View {
                 draft.item.modifiedAt = .now
                 let savedItem = draft.savedItem
                 if let onSave {
-                    Task {
-                        if await onSave(savedItem) {
-                            draft = ItemEditingDraft()
-                            isEditing = false
-                            hasDraft = false
-                        }
-                    }
+                    // The store commits the draft and exits editing together.
+                    Task { _ = await onSave(savedItem) }
                 } else {
                     item = savedItem
                     draft = ItemEditingDraft()
-                    isEditing = false
                     hasDraft = false
                 }
             }
@@ -249,7 +241,6 @@ struct ItemDetailView: View {
                 showsPassword = false
                 copiedValue = nil
                 draft = ItemEditingDraft(item)
-                isEditing = true
                 hasDraft = true
             }
             .disabled(!canEdit || isImportingIcon || isDownloadingIcon)

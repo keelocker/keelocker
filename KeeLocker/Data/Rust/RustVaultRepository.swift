@@ -122,6 +122,7 @@ final class RustVaultRepository: VaultRepository {
             let retry = Self.seal(session, draft: draft)
             self.pending = retry
             result = await retry.value
+            guard !Task.isCancelled, request == generation else { throw CancellationError() }
         }
         guard case let .sealed(paused) = result else { throw VaultFailure.unsupportedDatabase }
         return paused
@@ -190,9 +191,11 @@ final class RustVaultRepository: VaultRepository {
             guard !Task.isCancelled, generation == request else { throw CancellationError() }
             let paused = try await pausedVault(request: request)
             guard !Task.isCancelled, generation == request else { throw CancellationError() }
-            let opened = try await Task.detached(priority: .userInitiated) {
+            var opened = try await Task.detached(priority: .userInitiated) {
                 try open(admission.path, paused?.vault)
             }.value
+            defer { opened.draftKey.resetBytes(in: 0..<opened.draftKey.count) }
+            let handle = opened.vault
             do {
                 guard !Task.isCancelled, generation == request else { throw CancellationError() }
                 let vault = try await snapshot(opened, draft: paused?.draft)
@@ -202,7 +205,7 @@ final class RustVaultRepository: VaultRepository {
                 return vault
             } catch {
                 // Keep admission until the late session has released its data.
-                await Task.detached { opened.vault.lock() }.value
+                await Task.detached { handle.lock() }.value
                 throw error
             }
         } catch {

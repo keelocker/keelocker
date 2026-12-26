@@ -70,6 +70,7 @@ final class VaultStore: ObservableObject {
     private let quickUnlock: (any QuickUnlockService)?
     private let backupDirectory: URL?
     private var quickUnlockRegistration: QuickUnlockRegistration?
+    private var openedURL: URL?
     private var unlockTask: Task<Void, Never>?
     private var generation = UUID()
     private(set) var browserVaultIdentity = UUID()
@@ -193,6 +194,7 @@ final class VaultStore: ObservableObject {
         browserVaultIdentity = UUID()
         self.repository = repository
         self.fileURL = fileURL
+        openedURL = nil
         capabilities = repository.capabilities
         state = .locked
         refreshQuickUnlockAvailability()
@@ -414,13 +416,28 @@ final class VaultStore: ObservableObject {
         refreshQuickUnlockAvailability()
     }
 
+    // Before the first open a selected URL may itself be an alias. Afterward
+    // only the repository's immutable identity may authorize cache operations.
+    private var quickUnlockURL: URL? {
+        guard let openedURL else { return fileURL }
+        return openedURL.resolvingSymlinksInPath().standardizedFileURL.path == openedURL.standardizedFileURL.path
+            ? openedURL : nil
+    }
+
     func refreshQuickUnlockAvailability() {
         touchIDAvailable = quickUnlock?.isAvailable ?? false
-        canQuickUnlock = canEnableTouchID && fileURL.map { quickUnlock?.contains($0) == true } == true
+        canQuickUnlock = canEnableTouchID && quickUnlockURL.map { quickUnlock?.contains($0) == true } == true
     }
 
     func forgetQuickUnlock() {
-        if let fileURL { quickUnlock?.forget(fileURL) }
+        if let openedURL {
+            if let registration = quickUnlock?.registration(for: openedURL),
+               registration.matchesOpenedVault(openedURL) {
+                quickUnlock?.forget(registration)
+            }
+        } else if let fileURL {
+            quickUnlock?.forget(fileURL)
+        }
         quickUnlockRegistration = nil
         quickUnlockFailure = nil
         refreshQuickUnlockAvailability()
@@ -438,7 +455,7 @@ final class VaultStore: ObservableObject {
         generation = request
         state = .unlocking
         quickUnlockFailure = nil
-        let attempt = repository.supportsQuickUnlock ? fileURL.flatMap { quickUnlock?.enrollmentAttempt(for: $0) } : nil
+        let attempt = repository.supportsQuickUnlock ? quickUnlockURL.flatMap { quickUnlock?.enrollmentAttempt(for: $0) } : nil
         unlockTask = Task { [weak self] in
             do {
                 let vault = try await repository.load(password: password, keyFile: keyFile)
@@ -458,7 +475,7 @@ final class VaultStore: ObservableObject {
                         guard !Task.isCancelled, self.generation == request else { return }
                         self.quickUnlockFailure = error is CancellationError ? .cancelled : (error as? QuickUnlockFailure) ?? .storageFailed
                     }
-                } else if let attempt {
+                } else if let attempt, let url, attempt.matchesOpenedVault(url) {
                     self.quickUnlock?.forget(attempt)
                 }
                 guard !Task.isCancelled, self.generation == request else { return }
@@ -477,7 +494,8 @@ final class VaultStore: ObservableObject {
         refreshQuickUnlockAvailability()
         guard isLocked, !isBusy, state != .unlocking, canQuickUnlock,
               let repository, let quickUnlock, let url = fileURL,
-              let registration = quickUnlock.registration(for: url) else { return }
+              let registration = quickUnlock.registration(for: url),
+              openedURL == nil || registration.matchesOpenedVault(openedURL) else { return }
         let request = UUID()
         generation = request
         state = .unlocking
@@ -524,8 +542,8 @@ final class VaultStore: ObservableObject {
             if draft.isNew { newItemDraft = draft.edit.item }
         }
         apply(vault)
-        if let draft = vault.resumedDraft {
-            selectedItemID = draft.isNew ? nil : draft.edit.item.id
+        if let draft = vault.resumedDraft, !draft.isNew {
+            selectedItemID = draft.edit.item.id
         }
     }
 
@@ -801,6 +819,7 @@ final class VaultStore: ObservableObject {
                 browserVaultIdentity = UUID()
             }
             fileURL = url
+            openedURL = url
             preferences?.set(url.path, forKey: "lastVaultPath")
         }
         state = .unlocked
@@ -818,7 +837,7 @@ final class VaultStore: ObservableObject {
             else { sidebarSelection = ordinaryGroups.first(where: { $0.id == old.id }).map(SidebarSelection.group) ?? .allItems }
         }
         if sidebarSelection == .recycleBin, !showsRecycleBin { sidebarSelection = .allItems }
-        reconcileSelection()
+        if vault.resumedDraft?.isNew != true { reconcileSelection() }
         refreshIfNeeded()
         scheduleAutomaticIcons()
     }

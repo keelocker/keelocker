@@ -2,13 +2,11 @@ import AppKit
 
 @MainActor
 final class VaultAutoLock {
-    static let shared = VaultAutoLock {
-        VaultApplicationDelegate.guards.compactMap { $0.value?.store }
-    }
     static let screenLocked = Notification.Name("com.apple.screenIsLocked")
     static let idleTimeout: TimeInterval = 5 * 60
 
     private let stores: () -> [VaultStore]
+    private let onLock: () -> Void
     private let idleSeconds: () -> TimeInterval
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var timer: Timer?
@@ -17,7 +15,8 @@ final class VaultAutoLock {
     init(idleSeconds: @escaping () -> TimeInterval = {
         // kCGAnyInputEventType is a C macro. Only ask for elapsed time.
         CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: UInt32.max)!)
-    }, stores: @escaping () -> [VaultStore]) {
+    }, onLock: @escaping () -> Void = {}, stores: @escaping () -> [VaultStore]) {
+        self.onLock = onLock
         self.idleSeconds = idleSeconds
         self.stores = stores
     }
@@ -65,7 +64,7 @@ final class VaultAutoLock {
 
     private func lockAll() {
         for store in stores() { store.autoLock() }
-        VaultDialogs.dismissForAutoLock()
+        onLock()
     }
 
     deinit {

@@ -3,8 +3,8 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 // KDBX renumbers binary IDs and history has no physical parent field. Compare
-// the complete model with only these derived references normalized. Password
-// protection is checked separately because keepass's Serialize omits that bit.
+// the complete model with only these derived references normalized. Check
+// protection explicitly, independent of the vendored serialization feature.
 pub fn equivalent(a: &Database, b: &Database) -> bool {
     match (canonical(a), canonical(b)) {
         (Some(a), Some(b)) => a == b,

@@ -77,6 +77,49 @@ final class VaultStoreTests: XCTestCase {
         XCTAssertTrue(store.items.isEmpty)
     }
 
+    func testAutoLockCancelsGroupDialogWithoutCreatingEntryDraft() async throws {
+        for dirty in [false, true] {
+            var vault = MemoryVaultRepository().vault
+            vault.isDirty = dirty
+            let store = VaultStore()
+            store.use(MemoryVaultRepository(vault: vault))
+            store.unlock()
+            await store.waitForUnlock()
+            store.isEditingGroup = true
+            store.autoLock()
+            XCTAssertFalse(store.isEditingGroup)
+            XCTAssertEqual(store.hasPausedChanges, dirty)
+            store.unlock()
+            await store.waitForUnlock()
+            XCTAssertFalse(store.hasDraft)
+            XCTAssertEqual(store.isDirty, dirty)
+        }
+    }
+
+    func testAutoLockDuringUpdatePreservesOnlyRejectedDraft() async throws {
+        for reject in [false, true] {
+            let repository = SuspendedRefreshRepository()
+            repository.rejectUpdate = reject
+            let store = VaultStore()
+            store.use(repository)
+            store.unlock()
+            await store.waitForUnlock()
+            var edit = try XCTUnwrap(store.selectedEntry)
+            edit.title = "Synthetic edit"
+            store.editor.draft = ItemEditingDraft(edit)
+            store.hasDraft = true
+            store.run(.updateEntry(edit))
+            store.autoLock()
+            await store.waitForOperation()
+            XCTAssertEqual(store.hasPausedChanges, reject)
+            store.unlock()
+            await store.waitForUnlock()
+            XCTAssertEqual(store.hasDraft, reject)
+            if reject { XCTAssertEqual(store.editor.draft.item.title, edit.title) }
+            else { XCTAssertEqual(store.items.first { $0.id == edit.id }?.title, edit.title) }
+        }
+    }
+
     func testAutoLockDuringCreationDoesNotRestoreAnAlreadyAppliedDraft() async throws {
         let repository = SuspendedSelectionRepository()
         repository.suspendAfterCreation = true
@@ -982,6 +1025,28 @@ final class VaultStoreTests: XCTestCase {
         store.setTagFilter(nil)
         XCTAssertEqual(store.sidebarSelection, .allItems)
         XCTAssertEqual(store.visibleItems.count, entries.count)
+    }
+
+    func testAppliedUpdateExitsEditingBeforeDeferredRefreshFinishes() async throws {
+        let repository = SuspendedRefreshRepository()
+        let store = VaultStore()
+        store.use(repository)
+        store.unlock()
+        await store.waitForUnlock()
+        var entry = try XCTUnwrap(store.selectedEntry)
+        entry.title = "Changed"
+        store.editor.draft = ItemEditingDraft(entry)
+        store.hasDraft = true
+        store.refreshFromDisk()
+        let saving = Task { await store.saveItem(entry) }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while repository.continuation == nil, ContinuousClock.now < deadline { await Task.yield() }
+        let refresh = try XCTUnwrap(repository.continuation)
+        XCTAssertFalse(store.hasDraft)
+        XCTAssertEqual(store.selectedEntry?.title, entry.title)
+        refresh.resume(returning: nil)
+        let saved = await saving.value
+        XCTAssertTrue(saved)
     }
 
     func testBusyRefreshRefusesSaveAndLateResultCannotRestoreOldVault() async throws {
@@ -2161,6 +2226,26 @@ final class VaultLoadAdmissionTests: XCTestCase {
         XCTAssertTrue(latestOpening.openGate.entered)
     }
 
+    func testCancelledPauseRetryReportsCancellationAndKeepsPendingWork() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let gate = SynchronousLoadGate()
+        defer { gate.release() }
+        let vault = SyntheticOpenedVault(path: url.path, lockGate: SynchronousLoadGate(released: true))
+        vault.retryGate = gate
+        let repository = RustVaultRepository(url: url, opening: FixedVaultOpening(vault: vault))
+        _ = try await repository.load(password: "", keyFile: nil)
+        repository.pause(draft: nil)
+        repository.lock()
+        let retry = Task { try await repository.load(password: "", keyFile: nil) }
+        try await reached { gate.entered }
+        repository.lock()
+        gate.release()
+        do { _ = try await retry.value; XCTFail("Stale retry returned a vault") }
+        catch { XCTAssertTrue(error is CancellationError) }
+        do { _ = try await repository.load(password: "", keyFile: nil); XCTFail("Bypassed pending edits") }
+        catch { XCTAssertEqual(error as? VaultFailure, .unsupportedDatabase) }
+    }
+
     func testCancellingOrLockingAQueuedRepositoryNeverStartsItsOpen() async throws {
         for cancelTask in [false, true] {
             let admission = VaultLoadAdmission()
@@ -2305,6 +2390,13 @@ private final class SyntheticOpenedVault: CoreVault, @unchecked Sendable {
         CoreSnapshot(info: CoreVaultInfo(name: "Synthetic admitted vault", path: path, dirty: false, rootId: UUID().uuidString, recycleBinId: nil, recycleBinEnabled: true),
                      groups: [], entries: [], customIcons: [])
     }
+    var retryGate: SynchronousLoadGate?
+    private var attemptedPause = false
+    override func pause(draftKey: Data) throws -> CorePausedVault {
+        if attemptedPause { retryGate?.wait() }
+        attemptedPause = true
+        throw CoreError.UnsupportedDatabase
+    }
     override func lock() { lockGate.wait() }
 }
 
@@ -2416,11 +2508,15 @@ private final class SuspendedRefreshRepository: VaultRepository {
     let requiresPassword = false
     private let memory = MemoryVaultRepository()
     var continuation: CheckedContinuation<Vault?, Error>?
+    var rejectUpdate = false
+    func pause(draft: VaultDraft?) { memory.pause(draft: draft) }
+    func acceptResume() { memory.acceptResume() }
     private(set) var commandCount = 0
     func load(password: String, keyFile: URL?) async throws -> Vault { memory.vault }
     func entry(_ id: UUID) async throws -> VaultEntry { try await memory.entry(id) }
     func execute(_ command: VaultCommand) async throws -> VaultCommandResult {
         commandCount += 1
+        if rejectUpdate { throw VaultFailure.invalidOperation }
         return try await memory.execute(command)
     }
     func refresh() async throws -> Vault? {

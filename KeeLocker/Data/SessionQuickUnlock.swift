@@ -50,6 +50,10 @@ struct QuickUnlockRegistration: Equatable, Sendable {
 struct QuickUnlockEnrollmentAttempt: Sendable {
     fileprivate let identity: String
     fileprivate let revision: UUID
+
+    func matchesOpenedVault(_ url: URL) -> Bool {
+        identity == url.standardizedFileURL.path
+    }
 }
 
 @MainActor
@@ -71,7 +75,8 @@ protocol QuickUnlockService: AnyObject {
 
 extension QuickUnlockService {
     func cache(_ material: Data, for url: URL, request: UUID) async throws {
-        let registration = try prepareEnrollment(for: url, request: request, attempt: enrollmentAttempt(for: url))
+        let registration = try prepareEnrollment(for: url.resolvingSymlinksInPath(), request: request,
+                                                 attempt: enrollmentAttempt(for: url))
         defer { finish(request: request) }
         try await cache(material, registration: registration, request: request)
     }
@@ -123,8 +128,12 @@ final class SessionQuickUnlock: QuickUnlockService {
     func prepareEnrollment(for url: URL, request: UUID, attempt: QuickUnlockEnrollmentAttempt) throws -> QuickUnlockRegistration {
         try Task.checkCancellation()
         guard isAvailable else { throw QuickUnlockFailure.unavailable }
-        let id = identity(url)
-        guard attempt.identity == id, revisions[id] == attempt.revision else { throw CancellationError() }
+        // The repository returns the immutable opened path, including on resume.
+        // Never let a newly installed symlink revoke another vault's registration.
+        let id = url.standardizedFileURL.path
+        guard attempt.matchesOpenedVault(url), identity(url) == id, revisions[id] == attempt.revision else {
+            throw CancellationError()
+        }
         forgetIdentity(id)
         let registration = QuickUnlockRegistration(identity: id, account: UUID().uuidString)
         pending[request] = registration

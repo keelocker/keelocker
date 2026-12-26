@@ -54,6 +54,8 @@ KeeLocker locks every vault window after **five minutes without input on your
 Mac**, when the Mac goes to sleep, and when you lock the screen or switch users.
 Typing or moving the pointer in another app counts as activity. Browser requests
 do not reset the timer. A connected browser loses access until you unlock again.
+With automatic clipboard clearing enabled, auto-lock also clears the last
+value copied by KeeLocker if the clipboard hasn't changed.
 
 Unlock with the original vault credentials or session Touch ID to resume an
 unfinished entry or retry a failed save. Auto-lock keeps this work in memory

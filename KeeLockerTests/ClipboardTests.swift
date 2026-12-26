@@ -4,6 +4,27 @@ import XCTest
 
 @MainActor
 final class ClipboardTests: XCTestCase {
+    func testSleepClearsOnlyEnabledOwnedClipboard() async {
+        let fixture = SyntheticClipboard()
+        defer { fixture.pasteboard.releaseGlobally() }
+        let workspace = NotificationCenter()
+        let monitor = VaultAutoLock(idleSeconds: { 0 }, onLock: fixture.owner.clearOwnedValue, stores: { [] })
+        monitor.start(workspace: workspace, distributed: NotificationCenter())
+        func sleepMac() { workspace.post(name: NSWorkspace.willSleepNotification, object: nil) }
+        fixture.owner.copy("synthetic")
+        sleepMac()
+        XCTAssertNil(fixture.pasteboard.string(forType: .string))
+        fixture.owner.copy("synthetic")
+        fixture.pasteboard.clearContents()
+        fixture.pasteboard.setString("external", forType: .string)
+        sleepMac()
+        XCTAssertEqual(fixture.pasteboard.string(forType: .string), "external")
+        fixture.owner.copy("opt-out")
+        fixture.policy.enabled = false
+        sleepMac()
+        XCTAssertEqual(fixture.pasteboard.string(forType: .string), "opt-out")
+    }
+
     func testConfirmedTerminationClearsPasswordsCodesAndProtectedFields() async {
         let fixture = SyntheticClipboard()
         defer { fixture.pasteboard.releaseGlobally() }
@@ -11,7 +32,7 @@ final class ClipboardTests: XCTestCase {
         for value in ["synthetic-password", "123456", "synthetic-protected-field"] {
             XCTAssertTrue(fixture.owner.copy(value))
             XCTAssertEqual(fixture.pasteboard.string(forType: .string), value)
-            fixture.owner.clearOnTermination()
+            fixture.owner.clearOwnedValue()
             XCTAssertNil(fixture.pasteboard.string(forType: .string))
         }
     }
@@ -22,7 +43,7 @@ final class ClipboardTests: XCTestCase {
         fixture.owner.copy("synthetic-password")
         XCTAssertEqual(fixture.clock.delays, [30])
 
-        // A cancelled Quit never calls clearOnTermination.
+        // A cancelled Quit never calls clearOwnedValue.
         XCTAssertEqual(fixture.pasteboard.string(forType: .string), "synthetic-password")
         fixture.clock.run(0)
         XCTAssertNil(fixture.pasteboard.string(forType: .string))
@@ -35,7 +56,7 @@ final class ClipboardTests: XCTestCase {
             fixture.owner.copy("synthetic-password")
             fixture.pasteboard.clearContents()
             XCTAssertTrue(fixture.pasteboard.setString(externalValue, forType: .string))
-            fixture.owner.clearOnTermination()
+            fixture.owner.clearOwnedValue()
             XCTAssertEqual(fixture.pasteboard.string(forType: .string), externalValue)
             fixture.clock.run(fixture.clock.delays.count - 1)
             XCTAssertEqual(fixture.pasteboard.string(forType: .string), externalValue)
@@ -59,10 +80,10 @@ final class ClipboardTests: XCTestCase {
         fixture.policy.enabled = false
         fixture.owner.copy("synthetic-opt-out-password")
         XCTAssertTrue(fixture.clock.delays.isEmpty)
-        fixture.owner.clearOnTermination()
+        fixture.owner.clearOwnedValue()
         XCTAssertEqual(fixture.pasteboard.string(forType: .string), "synthetic-opt-out-password")
         fixture.policy.enabled = true
-        fixture.owner.clearOnTermination()
+        fixture.owner.clearOwnedValue()
         XCTAssertNil(fixture.pasteboard.string(forType: .string))
     }
 
@@ -72,10 +93,10 @@ final class ClipboardTests: XCTestCase {
         fixture.owner.copy("synthetic-password")
         fixture.policy.enabled = false
         fixture.clock.run(0)
-        fixture.owner.clearOnTermination()
+        fixture.owner.clearOwnedValue()
         XCTAssertEqual(fixture.pasteboard.string(forType: .string), "synthetic-password")
         fixture.policy.enabled = true
-        fixture.owner.clearOnTermination()
+        fixture.owner.clearOwnedValue()
         XCTAssertNil(fixture.pasteboard.string(forType: .string))
     }
 
@@ -83,7 +104,7 @@ final class ClipboardTests: XCTestCase {
         let fixture = SyntheticClipboard()
         defer { fixture.pasteboard.releaseGlobally() }
         XCTAssertTrue(fixture.pasteboard.setString("synthetic-external-value", forType: .string))
-        fixture.owner.clearOnTermination()
+        fixture.owner.clearOwnedValue()
         XCTAssertEqual(fixture.pasteboard.string(forType: .string), "synthetic-external-value")
     }
 

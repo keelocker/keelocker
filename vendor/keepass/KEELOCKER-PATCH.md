@@ -109,3 +109,11 @@ comparison before committing files. These are supported-app limits, not changes
 to KDBX cryptography. Regression coverage: core `resource_limits.rs`, including
 small-budget deterministic expansion/KDF tests, hostile-header CoreVault opens,
 legacy attachment budgets, sparse oversized input, and failed reload recovery.
+
+The optional `session_snapshot` feature preserves protection flags in serialized
+values and supports restoring an authenticated, process-local projection with
+the original configuration from its KDBX envelope. The core uses this only when
+the XML writer rejects an edit. It bounds the projection, checks complete
+model equality and encrypts it as a protected attachment. Never use this
+decoder for user files or external JSON. See the rejected-model regression in
+`crates/keelocker-core/src/vault/pause.rs`.

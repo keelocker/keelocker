@@ -269,6 +269,23 @@ final class BrowserIntegrationTests: XCTestCase {
         XCTAssertNil(locked.entry)
     }
 
+    func testIdleDeadlineDuringApprovalDeniesPairing() async {
+        let store = VaultStore(items: [entry()])
+        var idle: TimeInterval = 0
+        let monitor = VaultAutoLock(idleSeconds: { idle }) { [store] }
+        let integration = BrowserIntegration(approval: { _, _, _ in
+            idle = VaultAutoLock.idleTimeout
+            return store
+        }, start: { _ in nil }, checkIdle: monitor.checkIdle)
+        integration.register(store)
+        integration.setEnabled(true)
+        await integration.waitForStartup()
+        let response = await integration.handle(request(.pair))
+        XCTAssertEqual(response.result, .denied)
+        XCTAssertTrue(store.isLocked)
+        XCTAssertEqual(integration.connectedBrowsers, 0)
+    }
+
     func testPairingRequiresAnUnlockedVaultThroughoutApproval() async {
         let store = VaultStore(items: [entry()])
         var approvals = 0

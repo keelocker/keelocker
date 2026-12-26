@@ -11,6 +11,7 @@ use crate::{
 /// Identifier for an [Attachment]
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
 #[cfg_attr(feature = "serialization", derive(serde::Serialize))]
+#[cfg_attr(feature = "session_snapshot", derive(serde::Deserialize))]
 pub struct AttachmentId(usize);
 
 impl AttachmentId {
@@ -44,6 +45,7 @@ impl std::fmt::Display for AttachmentId {
 /// this format when parsing.
 #[derive(Debug, PartialEq, Eq, Clone)]
 #[cfg_attr(feature = "serialization", derive(serde::Serialize))]
+#[cfg_attr(feature = "session_snapshot", derive(serde::Deserialize))]
 pub struct Attachment {
     pub(crate) id: AttachmentId,
 

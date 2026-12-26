@@ -14,7 +14,7 @@ crate-type = ["lib", "staticlib", "cdylib"]
 bindings = ["uniffi/cli"]
 
 [dependencies]
-keepass = { version = "=0.15.0", features = ["save_kdbx4", "totp", "serialization"] }
+keepass = { version = "=0.15.0", features = ["save_kdbx4", "totp", "session_snapshot"] }
 uniffi = "=0.32.2"
 thiserror = "2"
 uuid = { version = "1", features = ["v4"] }

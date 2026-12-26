@@ -1205,7 +1205,15 @@ fn keepassxc_creates_fixture() {
     );
     // KeePassXC db-create defaults to KDBX 3.1/AES-KDF; save upgrades it to 4.1.
     let v = CoreVault::open(p.clone(), PASSWORD.into(), None).unwrap();
-    v.save_as(path(&dir.path().join("copy.kdbx"))).unwrap();
+    let original = fs::read(&p).unwrap();
+    let paused = v.pause(vec![3; 32]).unwrap();
+    let resumed = paused.resume(PASSWORD.into(), None).unwrap();
+    assert_eq!(resumed.draft_key, [3; 32]);
+    assert_eq!(original, fs::read(&p).unwrap());
+    resumed
+        .vault
+        .save_as(path(&dir.path().join("copy.kdbx")))
+        .unwrap();
     if let Ok(destination) = std::env::var("KEELOCKER_FIXTURE_OUTPUT") {
         fs::copy(p, destination).unwrap();
     }

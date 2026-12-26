@@ -88,6 +88,9 @@ Apple API references: [Secure Enclave key agreement](https://developer.apple.com
   moving a vault or Save As requires a password unlock to enroll the new path.
   Enrollment uses the opened snapshot's canonical path; the adapter retains it
   for later opens, so retargeting the original symlink cannot change the vault.
+  A password resume can restore the original snapshot even if its canonical
+  path now points elsewhere. Skip enrollment in that case. Validate the opened
+  path before revoking any previous registration or exporting key material.
 - Each window has a unique request ID. Lock or switching a vault cancels only its
   request; invalidating a vault cache cancels all requests for that cached identity.
   Generation and cache-registration checks reject late results after every await.

@@ -90,10 +90,18 @@ impl<T: Zeroize + serde::Serialize> serde::Serialize for Value<T> {
     where
         S: serde::Serializer,
     {
-        match self {
-            Value::Unprotected(data) => data.serialize(serializer),
-            Value::Protected(data) => data.expose_secret().serialize(serializer),
-        }
+        #[cfg(feature = "session_snapshot")]
+        return (self.is_protected(), self.get()).serialize(serializer);
+        #[cfg(not(feature = "session_snapshot"))]
+        self.get().serialize(serializer)
+    }
+}
+
+#[cfg(feature = "session_snapshot")]
+impl<'de, T: Zeroize + serde::Deserialize<'de>> serde::Deserialize<'de> for Value<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let (protected, data) = <(bool, T)>::deserialize(deserializer)?;
+        Ok(if protected { Self::protected(data) } else { Self::unprotected(data) })
     }
 }
 

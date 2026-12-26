@@ -34,6 +34,35 @@ final class ToolbarHoverUITests: XCTestCase {
         XCTAssertTrue(app.buttons["sidebar.lock"].waitForExistence(timeout: 5))
     }
 
+    func testAutoLockDismissesTagDialog() {
+        let app = XCUIApplication()
+        let preferences = isolateSidebarPreferences(for: app)
+        let id = UUID().uuidString
+        app.launchArguments = ["--disable-updates", "--demo-vault", "--ignore-last-vault"]
+        app.launchEnvironment["KEELOCKER_TEST_LOCK_ID"] = id
+        app.launch()
+        app.activate()
+        defer {
+            app.terminate()
+            UserDefaults(suiteName: preferences)?.removePersistentDomain(forName: preferences)
+        }
+        let groups = app.buttons["sidebar.section.groups"]
+        XCTAssertTrue(groups.waitForExistence(timeout: 5))
+        groups.click()
+        let travel = app.buttons["sidebar.tag.travel"]
+        XCTAssertTrue(travel.waitForExistence(timeout: 5))
+        travel.rightClick()
+        app.windows.menuItems["Rename Tag"].click()
+        let name = app.textFields.matching(NSPredicate(format: "label == %@", "Tag name")).firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name("KeeLockerUITests.Lock." + id), object: nil, userInfo: nil, deliverImmediately: true)
+        XCTAssertTrue(app.staticTexts["KeeLocker is locked"].waitForExistence(timeout: 5))
+        XCTAssertFalse(name.exists)
+        app.buttons["Unlock vault"].click()
+        XCTAssertTrue(travel.waitForExistence(timeout: 5))
+    }
+
     func testUpdateChannelSettingsLight() {
         updateChannelSettings(appearance: "light")
     }

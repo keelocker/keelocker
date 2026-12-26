@@ -38,8 +38,8 @@ final class ClipboardOwner {
         return true
     }
 
-    /// Call only once termination is confirmed; a cancelled Quit keeps its timer.
-    func clearOnTermination() {
+    /// Called on automatic lock or confirmed termination. A cancelled Quit keeps its timer.
+    func clearOwnedValue() {
         guard let ownedChangeCount else { return }
         clearIfOwned(ownedChangeCount)
     }

@@ -67,7 +67,8 @@ the browser family and a vault selector. The user compares the prefix against th
 extension's connection page. A rejected, disabled or obsolete confirmation grants
 no access. The app retains only a hash of the token and a weak reference to the
 chosen store in memory, with at most 16 approved connections. Only unlocked
-vaults are offered for new pairings. The selected session must remain current
+vaults are offered for new pairings. While another modal dialog is open,
+new pairing requests return `busy`. The selected session must remain current
 throughout approval, which expires after 60 seconds. Paths in the native
 picker disambiguate vaults with the same name and stay out of the protocol.
 
@@ -151,7 +152,8 @@ Protected titles and usernames are omitted from match metadata. Password,
 verification code and protected standard and custom fields are requested
 individually on Show. Revealed values are removed on Hide, code expiry, leaving
 the view, loss of focus, selection expiry or a failed connection status check.
-Copy uses KeeLocker's native clipboard timeout preference. No card data is sent
+Copy follows KeeLocker's clipboard preference, including cleanup on automatic
+lock when KeeLocker still owns the value. No card data is sent
 to a web page or written to browser storage.
 
 ## Website and document eligibility

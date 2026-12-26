@@ -34,6 +34,8 @@ enum VaultDialogs {
     }
 
     static func present(_ alert: NSAlert) -> NSApplication.ModalResponse {
+        // Do not nest approvals or replace the alert owned by the outer run loop.
+        guard modalAlert == nil else { return .abort }
         modalAlert = alert
         defer { modalAlert = nil }
         return alert.runModal()
@@ -140,7 +142,7 @@ enum VaultDialogs {
             invalid.messageText = "Invalid Tag Name"
             invalid.informativeText = "Enter one non-empty name without commas, semicolons, tabs or line breaks. KeeLocker:Favorite is reserved."
             invalid.addButton(withTitle: "OK")
-            invalid.runModal()
+            _ = present(invalid)
             return
         }
         store.run(.changeTag(change), session: session)
@@ -413,7 +415,7 @@ struct VaultWindowGuard: NSViewRepresentable {
             guard let window, window.delegate !== self else { return }
             originalDelegate = window.delegate
             window.delegate = self
-            VaultApplicationDelegate.guards = VaultApplicationDelegate.guards.filter { $0.value != nil }
+            VaultApplicationDelegate.guards.removeAll { $0.value == nil || $0.value === self }
             VaultApplicationDelegate.guards.append(WeakGuard(self))
         }
         func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -434,9 +436,15 @@ final class WeakGuard {
 @MainActor
 final class VaultApplicationDelegate: NSObject, NSApplicationDelegate {
     static var guards: [WeakGuard] = []
+    static let autoLock = VaultAutoLock(onLock: {
+        ClipboardOwner.shared.clearOwnedValue()
+        VaultDialogs.dismissForAutoLock()
+    }, stores: {
+        guards.compactMap { $0.value?.store }
+    })
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        VaultAutoLock.shared.start()
+        Self.autoLock.start()
         AppUpdater.shared.start()
     }
 
@@ -465,7 +473,7 @@ final class VaultApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        ClipboardOwner.shared.clearOnTermination()
+        ClipboardOwner.shared.clearOwnedValue()
         SessionQuickUnlock.shared.reset()
     }
 }

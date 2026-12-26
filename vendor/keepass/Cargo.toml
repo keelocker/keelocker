@@ -51,6 +51,7 @@ challenge_response = [
 ]
 default = []
 save_kdbx4 = []
+session_snapshot = ["serialization"]
 serialization = [
     "serde_json",
     "chrono/serde",

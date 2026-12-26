@@ -265,7 +265,6 @@ struct RootView: View {
                 canFavorite: store.capabilities.canFavorite && !store.isInRecycleBin(id: selectedID),
                 hasDraft: $store.hasDraft,
                 draft: $editor.draft,
-                resumeEditing: store.hasDraft && !store.isEditingGroup,
                 onSave: { [session = store.sessionID] item in
                     guard store.sessionID == session else { return false }
                     return await store.saveItem(item)

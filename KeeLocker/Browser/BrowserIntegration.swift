@@ -4,7 +4,7 @@ import KeeLockerBrowserProtocol
 
 @MainActor
 final class BrowserIntegration: ObservableObject {
-    static let shared = BrowserIntegration(checkIdle: { VaultAutoLock.shared.checkIdle() })
+    static let shared = BrowserIntegration(checkIdle: { VaultApplicationDelegate.autoLock.checkIdle() })
     typealias Approval = @MainActor (String, String, [VaultStore]) -> VaultStore?
     typealias Start = @Sendable (@escaping BrowserServer.Handler) throws -> BrowserServer?
 
@@ -124,7 +124,7 @@ final class BrowserIntegration: ObservableObject {
             connectedBrowsers = clients.count
             if clients[key] != nil { return reply(.ok) }
             // One pending native confirmation at a time; modal dialogs run a nested event loop.
-            guard !isConfirming else { return reply(.busy) }
+            guard !isConfirming, NSApp?.modalWindow == nil else { return reply(.busy) }
             let open = stores.values.compactMap(\.value).filter { $0.state != .noVault }
             guard !open.isEmpty else { return reply(.noVault) }
             let candidates = open.filter { !$0.isLocked }

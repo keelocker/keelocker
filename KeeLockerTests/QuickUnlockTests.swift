@@ -552,6 +552,67 @@ final class QuickUnlockTests: XCTestCase {
         store.lock()
     }
 
+    func testPausedPasswordResumeCannotReplaceAnotherVaultsRegistration() async throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: dir) }
+        let first = dir.appendingPathComponent("first.kdbx")
+        let other = dir.appendingPathComponent("other.kdbx")
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/interop.kdbx")
+        try fm.copyItem(at: fixture, to: first)
+        try fm.copyItem(at: fixture, to: other)
+        let service = SessionQuickUnlock(storage: SyntheticKeyStorage())
+        try await service.cache(material, for: other, request: UUID())
+        let original = try XCTUnwrap(service.registration(for: other))
+        let store = VaultStore(quickUnlock: service)
+        store.openFile(first)
+        store.unlock(password: "fixture-password")
+        await store.waitForUnlock()
+        let opened = try XCTUnwrap(store.fileURL)
+        store.addItem()
+        store.autoLock()
+        try fm.removeItem(at: first)
+        try fm.createSymbolicLink(at: first, withDestinationURL: other)
+        let attempt = service.enrollmentAttempt(for: opened)
+        XCTAssertThrowsError(try service.prepareEnrollment(for: opened, request: UUID(), attempt: attempt))
+        store.unlockWithTouchID()
+        XCTAssertFalse(store.canQuickUnlock)
+        store.unlock(password: "fixture-password")
+        await store.waitForUnlock()
+        XCTAssertTrue(store.hasDraft)
+        XCTAssertEqual(store.fileURL, opened)
+        store.forgetQuickUnlock()
+        XCTAssertTrue(service.isCurrent(original))
+        store.lock()
+    }
+
+    func testInterruptedEnrollmentAfterResumeKeepsTheEncryptedDraft() async throws {
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/interop.kdbx")
+        let storage = SyntheticKeyStorage()
+        let store = VaultStore(quickUnlock: SessionQuickUnlock(storage: storage))
+        store.openFile(fixture)
+        store.unlock(password: "fixture-password")
+        await store.waitForUnlock()
+        store.addItem()
+        store.editor.draft.item.title = "Unaccepted draft"
+        store.autoLock()
+        await storage.suspendNextWrite()
+        store.unlock(password: "fixture-password")
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while !(await storage.writeIsWaiting()), ContinuousClock.now < deadline { await Task.yield() }
+        let waiting = await storage.writeIsWaiting()
+        XCTAssertTrue(waiting)
+        store.autoLock()
+        await storage.resumeWrite()
+        XCTAssertTrue(store.hasPausedChanges)
+        store.unlock(password: "fixture-password")
+        await store.waitForUnlock()
+        XCTAssertEqual(store.editor.draft.item.title, "Unaccepted draft")
+        XCTAssertNil(store.selectedItemID)
+        store.lock()
+    }
+
     func testAutoLockCancelsLateBiometricsWithoutLosingPausedDraft() async throws {
         let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/interop.kdbx")
         let copy = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".kdbx")

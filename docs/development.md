@@ -147,7 +147,8 @@ Keep those distribution notices included when changing app packaging.
 
 For [automatic locking](architecture.md#automatic-locking), run the Swift store,
 browser and Quick Unlock tests, Rust pause regressions and
-`testAutoLockHidesDraftAndResumesUnfinishedTags`. The Debug demo receives a
+both `testAutoLockHidesDraftAndResumesUnfinishedTags` and
+`testAutoLockDismissesTagDialog`. The Debug demo receives a
 unique distributed test notification so it can exercise the real observer
 without broadcasting a system lock to other apps. For a host check use a
 temporary synthetic vault, pair the browser, leave an entry unfinished and
