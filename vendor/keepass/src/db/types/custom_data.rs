@@ -4,7 +4,6 @@ use chrono::NaiveDateTime;
 /// custom data
 #[derive(Debug, Default, PartialEq, Eq, Clone)]
 #[cfg_attr(feature = "serialization", derive(serde::Serialize))]
-#[cfg_attr(feature = "session_snapshot", derive(serde::Deserialize))]
 pub struct CustomDataItem {
     /// Value of the custom data item.
     pub value: Option<CustomDataValue>,
@@ -16,7 +15,6 @@ pub struct CustomDataItem {
 /// Value of a [CustomDataItem]
 #[derive(Debug, PartialEq, Eq, Clone)]
 #[cfg_attr(feature = "serialization", derive(serde::Serialize))]
-#[cfg_attr(feature = "session_snapshot", derive(serde::Deserialize))]
 pub enum CustomDataValue {
     /// String custom data value
     String(String),

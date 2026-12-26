@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-26 14:40'
-updated_date: '2026-12-26 16:48'
+updated_date: '2026-12-26 16:52'
 labels: []
 dependencies: []
 documentation:
@@ -55,5 +55,5 @@ Review follow-up: verify automatic lock edge cases and expand regression coverag
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
 Automatic locking covers every vault window and revokes browser access on idle, sleep, screen lock and user switching. Pending entry edits and failed saves resume after authentication without changing source bytes or bypassing conflict checks. Reviewed request races, in-flight mutations, draft handling, native dialogs and failure paths. Swift, native demo UI, Rust with KeePassXC, browser bridge and extension tests passed. Checked formatting, Clippy and generated bindings. Notifications were simulated, with hardware sleep, physical screen lock, native biometrics and installed-browser testing left to host verification. The architecture guide documents the in-memory fallback for unencodable edits.
 
-Follow-up review complete. Added regression coverage for native dialog dismissal, clipboard ownership, deferred refresh, group edits, cancellation, authenticated resume, pairing approval and backup continuity. Documented the encrypted snapshot fallback and remaining exceptional memory limits. Physical sleep, lock, biometrics and installed browser checks remain host-only.
+Follow-up review complete. Added regression coverage for native dialog dismissal, clipboard ownership, deferred refresh, group edits, cancellation, authenticated resume, pairing approval and backup continuity. Kept recovery on the existing KDBX writer and documented its memory limits. Physical sleep, lock, biometrics and installed browser checks remain host-only.
 <!-- SECTION:FINAL_SUMMARY:END -->

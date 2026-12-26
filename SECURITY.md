@@ -28,8 +28,8 @@ provide a transaction shared with other clients. See
 [safe-save limitations](README.md#safe-save-and-limitations).
 
 Normal Lock releases decrypted application state and the persistent Rust session.
-Automatic locking preserves unfinished edits in memory. If both the native
-KDBX and encrypted snapshot paths fail, recovery can retain plaintext. See the
+Automatic locking preserves unfinished edits in memory. If serialization fails,
+the recovery state can retain plaintext. See the
 [auto-lock failure handling](docs/architecture.md#automatic-locking).
 Touch ID retains only encrypted session key material in RAM, protected by a
 biometric Secure Enclave operation; Quit clears that cache. There is no guarantee

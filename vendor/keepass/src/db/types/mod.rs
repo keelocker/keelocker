@@ -64,26 +64,6 @@ pub struct Database {
 }
 
 impl Database {
-    /// Restore only a process-local, authenticated snapshot. Configuration comes
-    /// from the KDBX envelope, never from the JSON projection.
-    #[cfg(feature = "session_snapshot")]
-    pub fn from_session_snapshot(bytes: &[u8], config: DatabaseConfig) -> serde_json::Result<Self> {
-        #[derive(serde::Deserialize)]
-        struct Snapshot {
-            meta: Meta,
-            root: GroupId,
-            attachments: HashMap<AttachmentId, Attachment>,
-            custom_icons: HashMap<CustomIconId, CustomIcon>,
-            entries: HashMap<EntryId, Entry>,
-            groups: HashMap<GroupId, Group>,
-            deleted_objects: HashMap<Uuid, Option<NaiveDateTime>>,
-        }
-
-        let Snapshot { meta, root, attachments, custom_icons, entries, groups, deleted_objects } =
-            serde_json::from_slice(bytes)?;
-        Ok(Self { config, meta, root, attachments, custom_icons, entries, groups, deleted_objects })
-    }
-
     /// Serialize database metadata without the attachment table. Callers must
     /// validate attachment bytes/protection separately through the attachment API.
     #[cfg(feature = "serialization")]

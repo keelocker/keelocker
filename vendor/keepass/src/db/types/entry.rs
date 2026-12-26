@@ -20,7 +20,6 @@ use crate::{
 /// Unique identifier for an [Entry]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serialization", derive(serde::Serialize))]
-#[cfg_attr(feature = "session_snapshot", derive(serde::Deserialize))]
 pub struct EntryId(Uuid);
 
 impl EntryId {
@@ -53,7 +52,6 @@ impl From<Uuid> for EntryId {
 /// A database entry containing several key-value fields.
 #[derive(Debug, Eq, PartialEq, Clone)]
 #[cfg_attr(feature = "serialization", derive(serde::Serialize))]
-#[cfg_attr(feature = "session_snapshot", derive(serde::Deserialize))]
 pub struct Entry {
     pub(crate) id: EntryId,
     pub(crate) parent: GroupId,

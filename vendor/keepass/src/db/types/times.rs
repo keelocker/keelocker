@@ -7,7 +7,6 @@ use chrono::NaiveDateTime;
 #[derive(Debug, Default, PartialEq, Eq, Clone)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serialization", derive(serde::Serialize))]
-#[cfg_attr(feature = "session_snapshot", derive(serde::Deserialize))]
 pub struct Times {
     /// The time of creation
     pub creation: Option<NaiveDateTime>,

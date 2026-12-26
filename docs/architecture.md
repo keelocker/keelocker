@@ -115,15 +115,9 @@ adapter performs these steps off the main actor.
    accepted unlock consumes the snapshot. Failed or cancelled attempts retain it.
    File monitoring and save conflict checks still use the last accepted source.
 
-If KDBX XML cannot represent an unsaved model, the core tries a bounded JSON
-snapshot as the only protected attachment in a separate in-memory KDBX. It
-checks exact model equality, including field protection, before releasing the
-live session. The snapshot parser runs only on authenticated data from this
-process. Opening a file never selects this parser.
-
-If both encodings fail (for example when the snapshot exceeds the size limit),
-the core drops its credentials and keeps the model in RAM behind a small KDBX
-requiring the original credentials. **That exceptional model remains decrypted
+If the writer cannot represent an unsaved model within the normal limits, the
+core drops its credentials and keeps that model in RAM behind a small encrypted
+KDBX requiring the same credentials. **That exceptional model remains decrypted
 in memory.** If even sealing the recovery state fails, the adapter isolates
 the detached session and draft for a retry on the next unlock attempt. It never
 replaces them with a clean disk load. These failure paths prioritize preserving
