@@ -5,7 +5,7 @@ struct SettingsView: View {
     @ObservedObject private var browser = BrowserIntegration.shared
     @AppStorage("appearance") private var appearanceRawValue = AppearanceChoice.system.rawValue
     @AppStorage("concealUsernames") private var concealUsernames = false
-    @AppStorage("clearClipboard") private var clearClipboard = true
+    @Bindable private var security = SecuritySettings.shared
     @AppStorage("automaticallyDownloadWebsiteIcons") private var automaticallyDownloadWebsiteIcons = false
 
     private var appearance: Binding<AppearanceChoice> {
@@ -20,6 +20,51 @@ struct SettingsView: View {
     }
 
     var body: some View {
+        TabView {
+            general.tabItem { Label("General", systemImage: "gearshape") }
+            securityForm.tabItem { Label("Security", systemImage: "lock") }
+        }
+        .formStyle(.grouped)
+        .frame(width: 470, height: 640)
+    }
+
+    private var securityForm: some View {
+        Form {
+            Section {
+                Picker("Auto-lock after inactivity", selection: $security.idleMinutes) {
+                    ForEach(SecuritySettings.idleChoices, id: \.self) { minutes in
+                        if minutes == 0 { Text("Never").tag(minutes) }
+                        else if minutes >= 60 { Text(minutes == 60 ? "1 hour" : "\(minutes / 60) hours").tag(minutes) }
+                        else { Text(minutes == 1 ? "1 minute" : "\(minutes) minutes").tag(minutes) }
+                    }
+                }
+                .accessibilityIdentifier("settings.autoLock")
+                Toggle("Lock when Mac goes to sleep", isOn: $security.lockOnSleep)
+                Toggle("Lock when screen is locked", isOn: $security.lockOnScreenLock)
+            } header: {
+                Text("Vault locking")
+            } footer: {
+                Text("Inactivity is measured across your Mac. Switching users always locks all vaults. Vaults start locked when KeeLocker reopens.")
+            }
+
+            Section("Clipboard") {
+                Toggle("Clear copied values automatically", isOn: $security.clearClipboard)
+                Picker("Clear after", selection: $security.clipboardSeconds) {
+                    ForEach(SecuritySettings.clipboardChoices, id: \.self) { seconds in
+                        if seconds < 60 { Text("\(seconds) seconds").tag(seconds) }
+                        else { Text(seconds == 60 ? "1 minute" : "\(seconds / 60) minutes").tag(seconds) }
+                    }
+                }
+                .disabled(!security.clearClipboard)
+                Toggle("Clear clipboard on lock", isOn: $security.clearOnLock)
+                    .disabled(!security.clearClipboard)
+            }
+        }
+        .onChange(of: security.clearClipboard) { ClipboardOwner.shared.rescheduleCleanup() }
+        .onChange(of: security.clipboardSeconds) { ClipboardOwner.shared.rescheduleCleanup() }
+    }
+
+    private var general: some View {
         Form {
             Section("Appearance") {
                 Picker("Theme", selection: appearance) {
@@ -32,7 +77,6 @@ struct SettingsView: View {
 
             Section("Privacy") {
                 Toggle("Conceal usernames in the item list", isOn: $concealUsernames)
-                Toggle("Clear copied values automatically", isOn: $clearClipboard)
             }
 
             Section {
@@ -107,8 +151,6 @@ struct SettingsView: View {
                 Text("Open and edit existing KeePass vaults. Changes save automatically; an in-memory demo is also available.")
             }
         }
-        .formStyle(.grouped)
         .padding(8)
-        .frame(width: 470, height: 640)
     }
 }

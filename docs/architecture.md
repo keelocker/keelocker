@@ -85,8 +85,12 @@ These are deliberate invariants covered by tests, not suggestions to simplify ta
 session deactivation through NSWorkspace. Screen lock also uses the distributed
 `com.apple.screenIsLocked` notification, an undocumented macOS signal. The
 process checks elapsed time since any input in the login session once per second,
-including during modal panels. It never records individual events. Five minutes
-of inactivity triggers the same action across all vault window guards. Scheduling
+including during modal panels. It never records individual events. Settings →
+Security stores a single app-wide policy in UserDefaults. The idle deadline
+defaults to five minutes. Only an explicit Never (zero) disables it. The timer
+and browser read the same live settings. Sleep and screen lock default to
+enabled and can be disabled separately. Session deactivation is unconditional.
+The app never persists an unlocked session across launches. Scheduling
 or suspension can delay notification delivery and timers. The browser checks idle
 time again before serving requests and after waiting for approval or an entry.
 
@@ -330,9 +334,12 @@ The sheet explains that export requires a new filename.
 [ClipboardOwner](../KeeLocker/Data/macOS/ClipboardOwner.swift) owns the most
 recent value copied by KeeLocker through the pasteboard change count; it retains
 no copy of that value. When clipboard clearing is enabled, it clears that owned
-value on timeout, automatic lock or confirmed termination. Recheck ownership
-and the preference when clearing. A cancelled Quit keeps the pending cleanup;
-another application's clipboard write must survive all three events.
+value on timeout or confirmed termination. The additional clear-on-lock
+preference covers both manual and automatic locks. Both default to enabled.
+Changing the timeout (default 30 seconds) invalidates the previous timer and
+recalculates the deadline from the original copy time. Recheck ownership
+and the preference when clearing. A cancelled Quit keeps the pending cleanup.
+Another application's clipboard write must survive all three events.
 
 ## External changes and conflicts
 

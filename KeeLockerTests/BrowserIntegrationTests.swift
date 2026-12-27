@@ -130,13 +130,14 @@ final class BrowserIntegrationTests: XCTestCase {
 
     func testAutoLockDeniesBrowserAndInvalidatesEveryPreviousSelection() async throws {
         let store = VaultStore(items: [entry()])
-        var idle = VaultAutoLock.idleTimeout - 1
-        let monitor = VaultAutoLock(idleSeconds: { idle }) { [store] }
+        let settings = SecuritySettings()
+        settings.idleMinutes = 0
+        let monitor = VaultAutoLock(settings: settings, idleSeconds: { 3 * 3600 }) { [store] }
         let integration = await connected(store, checkIdle: monitor.checkIdle)
         let origin = "https://example.com"
         let found = await integration.handle(request(.find, origin: origin))
         let selection = try XCTUnwrap(found.matches?.first?.selection)
-        idle = VaultAutoLock.idleTimeout
+        settings.idleMinutes = 180
         for command in [BrowserCommand.status, .find, .details, .field, .copyField, .credential, .username] {
             let response = await integration.handle(request(command, origin: command == .status ? nil : origin,
                 selection: [.status, .find].contains(command) ? nil : selection,
@@ -147,7 +148,7 @@ final class BrowserIntegrationTests: XCTestCase {
             XCTAssertNil(response.value)
             XCTAssertNil(response.credential)
         }
-        idle = 0
+        settings.idleMinutes = 0
         store.unlock()
         await store.waitForUnlock()
         let stale = await integration.handle(request(.credential, origin: origin, selection: selection))
@@ -274,7 +275,7 @@ final class BrowserIntegrationTests: XCTestCase {
         var idle: TimeInterval = 0
         let monitor = VaultAutoLock(idleSeconds: { idle }) { [store] }
         let integration = BrowserIntegration(approval: { _, _, _ in
-            idle = VaultAutoLock.idleTimeout
+            idle = 300.0
             return store
         }, start: { _ in nil }, checkIdle: monitor.checkIdle)
         integration.register(store)
@@ -356,7 +357,7 @@ final class BrowserIntegrationTests: XCTestCase {
         store.use(repository)
         store.unlock()
         await store.waitForUnlock()
-        var idle = VaultAutoLock.idleTimeout - 1
+        var idle = 300.0 - 1
         let monitor = VaultAutoLock(idleSeconds: { idle }) { [store] }
         let integration = await connected(store, checkIdle: monitor.checkIdle)
         let origin = "https://example.com"
@@ -366,7 +367,7 @@ final class BrowserIntegrationTests: XCTestCase {
         let pending = Task { await integration.handle(request(.credential, origin: origin, selection: selection)) }
         for _ in 0..<100 where repository.continuation == nil { await Task.yield() }
         let continuation = try XCTUnwrap(repository.continuation)
-        idle = VaultAutoLock.idleTimeout
+        idle = 300.0
         continuation.resume()
         let response = await pending.value
         XCTAssertEqual(response.result, .stale)

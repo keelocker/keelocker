@@ -63,6 +63,30 @@ final class ToolbarHoverUITests: XCTestCase {
         XCTAssertTrue(travel.waitForExistence(timeout: 5))
     }
 
+    func testSecuritySettingsOfferLongTimeoutsAndNever() {
+        let app = XCUIApplication()
+        let id = UUID().uuidString
+        app.launchArguments = ["--disable-updates", "--demo-vault", "--ignore-last-vault", "-automaticallyDownloadWebsiteIcons", "NO"]
+        app.launchEnvironment["KEELOCKER_TEST_LOCK_ID"] = id
+        app.launch()
+        app.activate()
+        defer { app.terminate() }
+        app.menuBars.menuBarItems["KeeLocker"].click()
+        app.menuItems["Settings…"].click()
+        let security = app.toolbars.buttons["Security"]
+        XCTAssertTrue(security.waitForExistence(timeout: 5))
+        security.click()
+        let picker = app.popUpButtons["settings.autoLock"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        XCTAssertEqual(picker.value as? String, "5 minutes")
+        picker.click()
+        for choice in ["1 hour", "2 hours", "3 hours", "Never"] {
+            XCTAssertTrue(app.menuItems[choice].exists)
+        }
+        app.typeKey(.escape, modifierFlags: [])
+        app.toolbars.buttons["General"].click()
+    }
+
     func testUpdateChannelSettingsLight() {
         updateChannelSettings(appearance: "light")
     }
@@ -78,9 +102,9 @@ final class ToolbarHoverUITests: XCTestCase {
         app.launch()
         app.activate()
         defer { app.terminate() }
-        let settings = app.buttons["sidebar.settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 5))
-        settings.click()
+        app.menuBars.menuBarItems["KeeLocker"].click()
+        app.menuItems["Settings…"].click()
+        app.toolbars.buttons["General"].click()
         let picker = app.popUpButtons["settings.updateChannel"]
         XCTAssertTrue(picker.waitForExistence(timeout: 5))
         XCTAssertTrue(picker.isHittable)
@@ -133,6 +157,7 @@ final class ToolbarHoverUITests: XCTestCase {
                               "\(icon) must visibly respond to pointer hover")
         }
         settings.click()
+        app.toolbars.buttons["General"].click()
         XCTAssertTrue(app.switches["settings.automaticWebsiteIcons"].waitForExistence(timeout: 5))
 
         app.terminate()
@@ -591,6 +616,7 @@ final class ToolbarHoverUITests: XCTestCase {
         app.typeKey(.escape, modifierFlags: [])
         app.buttons["Cancel"].click()
         app.buttons["sidebar.settings"].click()
+        app.toolbars.buttons["General"].click()
         let automatic = app.switches["settings.automaticWebsiteIcons"]
         XCTAssertTrue(automatic.waitForExistence(timeout: 5))
         XCTAssertFalse(["1", "on"].contains(automatic.value as? String ?? ""))

@@ -5,8 +5,70 @@ import Darwin
 
 @MainActor
 final class VaultStoreTests: XCTestCase {
+    func testSecuritySettingsPersistAndOnlyExplicitNeverDisablesIdle() throws {
+        let name = "KeeLockerTests.Security.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(-1, forKey: "autoLockMinutes")
+        defaults.set(false, forKey: "clearClipboard")
+        let settings = SecuritySettings(defaults: defaults)
+        XCTAssertEqual(settings.idleMinutes, 5)
+        XCTAssertFalse(settings.clearClipboard)
+        settings.idleMinutes = 0
+        settings.lockOnScreenLock = false
+        settings.lockOnSleep = false
+        settings.clipboardSeconds = 120
+        settings.clearOnLock = false
+        let restored = SecuritySettings(defaults: defaults)
+        XCTAssertEqual(restored.idleMinutes, 0)
+        XCTAssertFalse(restored.lockOnScreenLock)
+        XCTAssertFalse(restored.lockOnSleep)
+        XCTAssertFalse(restored.clearOnLock)
+        XCTAssertEqual(restored.clipboardSeconds, 120)
+    }
+
+    func testLongTimeoutsAndNeverRespectIndependentLockEvents() async {
+        let settings = SecuritySettings()
+        let store = VaultStore(items: MockVault.items)
+        var idle: TimeInterval = 0
+        let monitor = VaultAutoLock(settings: settings, idleSeconds: { idle }) { [store] }
+        for minutes in [1, 3, 5, 10, 15, 30, 60, 120, 180] {
+            settings.idleMinutes = minutes
+            idle = TimeInterval(minutes * 60 - 1)
+            monitor.checkIdle()
+            XCTAssertFalse(store.isLocked)
+            idle += 1
+            monitor.checkIdle()
+            XCTAssertTrue(store.isLocked)
+            store.unlock()
+            await store.waitForUnlock()
+        }
+        settings.idleMinutes = 0
+        settings.lockOnSleep = false
+        settings.lockOnScreenLock = false
+        let center = NotificationCenter()
+        monitor.start(workspace: center, distributed: center)
+        idle = 86400
+        monitor.checkIdle()
+        center.post(name: NSWorkspace.willSleepNotification, object: nil)
+        center.post(name: VaultAutoLock.screenLocked, object: nil)
+        XCTAssertFalse(store.isLocked)
+        center.post(name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
+        XCTAssertTrue(store.isLocked)
+        store.unlock()
+        await store.waitForUnlock()
+        settings.lockOnSleep = true
+        center.post(name: NSWorkspace.willSleepNotification, object: nil)
+        XCTAssertTrue(store.isLocked)
+        store.unlock()
+        await store.waitForUnlock()
+        settings.lockOnScreenLock = true
+        center.post(name: VaultAutoLock.screenLocked, object: nil)
+        XCTAssertTrue(store.isLocked)
+    }
+
     func testAutoLockUsesCurrentSystemIdleTimeAndLocksEveryWindow() async throws {
-        var idle = VaultAutoLock.idleTimeout - 1
+        var idle = 300.0 - 1
         let first = VaultStore(items: MockVault.items)
         let second = VaultStore(items: MockVault.items)
         let empty = VaultStore()
@@ -19,7 +81,7 @@ final class VaultStoreTests: XCTestCase {
         monitor.checkIdle()
         XCTAssertEqual(first.sessionID, session)
         XCTAssertFalse(second.isLocked)
-        idle = VaultAutoLock.idleTimeout
+        idle = 300.0
         monitor.checkIdle()
         XCTAssertNotEqual(first.sessionID, session)
         XCTAssertTrue(first.searchQuery.isEmpty)
@@ -39,7 +101,7 @@ final class VaultStoreTests: XCTestCase {
         first.unlock()
         await first.waitForUnlock()
         XCTAssertFalse(first.isLocked)
-        idle = VaultAutoLock.idleTimeout
+        idle = 300.0
         monitor.checkIdle()
         XCTAssertTrue(first.isLocked)
     }

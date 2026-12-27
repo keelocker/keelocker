@@ -436,8 +436,8 @@ final class WeakGuard {
 @MainActor
 final class VaultApplicationDelegate: NSObject, NSApplicationDelegate {
     static var guards: [WeakGuard] = []
-    static let autoLock = VaultAutoLock(onLock: {
-        ClipboardOwner.shared.clearOwnedValue()
+    static let autoLock = VaultAutoLock(settings: .shared, onLock: {
+        ClipboardOwner.shared.clearForLock()
         VaultDialogs.dismissForAutoLock()
     }, stores: {
         guards.compactMap { $0.value?.store }

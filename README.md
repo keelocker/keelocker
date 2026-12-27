@@ -50,12 +50,18 @@ entry stays a draft until **Save**; **Cancel** leaves the file untouched.
 KeeLocker remembers the last selected vault's path, but never saves the master
 password in preferences. An editable in-memory demo is also available.
 
-KeeLocker locks every vault window after **five minutes without input on your
-Mac**, when the Mac goes to sleep, and when you lock the screen or switch users.
-Typing or moving the pointer in another app counts as activity. Browser requests
-do not reset the timer. A connected browser loses access until you unlock again.
-With automatic clipboard clearing enabled, auto-lock also clears the last
-value copied by KeeLocker if the clipboard hasn't changed.
+By default, KeeLocker locks all vaults after **five minutes without input on
+your Mac**, on sleep and on screen lock. Input in any app resets the timer.
+Browser requests do not. A connected browser loses access until you unlock again.
+
+In **Settings → Security**, choose an idle timeout from one minute to three
+hours or **Never**. Never disables only the idle timer. Sleep and screen lock
+have separate switches. Switching users always locks every vault. After
+restarting KeeLocker or your Mac, unlock again with your vault credentials.
+
+KeeLocker clears its last copied value after 30 seconds by default, on lock
+and on quit, provided the clipboard hasn't changed. Security settings let
+you change the delay, skip clearing on lock or disable cleanup entirely.
 
 Unlock with the original vault credentials or session Touch ID to resume an
 unfinished entry or retry a failed save. Auto-lock keeps this work in memory
