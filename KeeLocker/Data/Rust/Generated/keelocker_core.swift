@@ -585,6 +585,137 @@ fileprivate struct FfiConverterData: FfiConverterRustBuffer {
 
 
 
+public protocol CorePausedVaultProtocol: AnyObject, Sendable {
+    
+    func resume(password: String, keyFile: String?) throws  -> CoreResumedVault
+    
+    func resumeWithKeyMaterial(material: Data) throws  -> CoreResumedVault
+    
+}
+open class CorePausedVault: CorePausedVaultProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_keelocker_core_fn_clone_corepausedvault(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_keelocker_core_fn_free_corepausedvault(handle, $0) }
+    }
+
+    
+
+    
+open func resume(password: String, keyFile: String?)throws  -> CoreResumedVault  {
+    return try  FfiConverterTypeCoreResumedVault_lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_keelocker_core_fn_method_corepausedvault_resume(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(password),
+        FfiConverterOptionString.lower(keyFile),uniffiCallStatus
+    )
+})
+}
+    
+open func resumeWithKeyMaterial(material: Data)throws  -> CoreResumedVault  {
+    return try  FfiConverterTypeCoreResumedVault_lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_keelocker_core_fn_method_corepausedvault_resume_with_key_material(
+            self.uniffiCloneHandle(),
+        FfiConverterData.lower(material),uniffiCallStatus
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCorePausedVault: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = CorePausedVault
+
+    public static func lift(_ handle: UInt64) throws -> CorePausedVault {
+        return CorePausedVault(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: CorePausedVault) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CorePausedVault {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: CorePausedVault, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCorePausedVault_lift(_ handle: UInt64) throws -> CorePausedVault {
+    return try FfiConverterTypeCorePausedVault.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCorePausedVault_lower(_ value: CorePausedVault) -> UInt64 {
+    return FfiConverterTypeCorePausedVault.lower(value)
+}
+
+
+
+
+
+
 public protocol CoreRecoveryProtocol: AnyObject, Sendable {
     
     func backups() throws  -> [CoreBackup]
@@ -796,6 +927,11 @@ public protocol CoreVaultProtocol: AnyObject, Sendable {
     func updateEntry(id: String, edit: CoreEntryEdit) throws 
     
     func updateEntryTags(updates: [String: [String]]) throws 
+    
+    /**
+     * Consume the live session only after the in-memory KDBX round-trips.
+     */
+    func pause(draftKey: Data) throws  -> CorePausedVault
     
 }
 open class CoreVault: CoreVaultProtocol, @unchecked Sendable {
@@ -1118,6 +1254,19 @@ open func updateEntryTags(updates: [String: [String]])throws   {try rustCallWith
         FfiConverterDictionaryStringSequenceString.lower(updates),uniffiCallStatus
     )
 }
+}
+    
+    /**
+     * Consume the live session only after the in-memory KDBX round-trips.
+     */
+open func pause(draftKey: Data)throws  -> CorePausedVault  {
+    return try  FfiConverterTypeCorePausedVault_lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_keelocker_core_fn_method_corevault_pause(
+            self.uniffiCloneHandle(),
+        FfiConverterData.lower(draftKey),uniffiCallStatus
+    )
+})
 }
     
 
@@ -1845,6 +1994,60 @@ public func FfiConverterTypeCoreRecoveryResult_lift(_ buf: RustBuffer) throws ->
 #endif
 public func FfiConverterTypeCoreRecoveryResult_lower(_ value: CoreRecoveryResult) -> RustBuffer {
     return FfiConverterTypeCoreRecoveryResult.lower(value)
+}
+
+
+public struct CoreResumedVault {
+    public var vault: CoreVault
+    public var draftKey: Data
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(vault: CoreVault, draftKey: Data) {
+        self.vault = vault
+        self.draftKey = draftKey
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension CoreResumedVault: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCoreResumedVault: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreResumedVault {
+        return
+            try CoreResumedVault(
+                vault: FfiConverterTypeCoreVault.read(from: &buf), 
+                draftKey: FfiConverterData.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CoreResumedVault, into buf: inout [UInt8]) {
+        FfiConverterTypeCoreVault.write(value.vault, into: &buf)
+        FfiConverterData.write(value.draftKey, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCoreResumedVault_lift(_ buf: RustBuffer) throws -> CoreResumedVault {
+    return try FfiConverterTypeCoreResumedVault.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCoreResumedVault_lower(_ value: CoreResumedVault) -> RustBuffer {
+    return FfiConverterTypeCoreResumedVault.lower(value)
 }
 
 
@@ -2662,6 +2865,15 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keelocker_core_checksum_method_corevault_update_entry_tags() != 12957) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_keelocker_core_checksum_method_corevault_pause() != 7384) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_keelocker_core_checksum_method_corepausedvault_resume() != 6720) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_keelocker_core_checksum_method_corepausedvault_resume_with_key_material() != 32335) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keelocker_core_checksum_method_corerecovery_backups() != 10052) {

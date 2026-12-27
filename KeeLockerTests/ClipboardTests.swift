@@ -4,6 +4,45 @@ import XCTest
 
 @MainActor
 final class ClipboardTests: XCTestCase {
+    func testClipboardChangesUseOriginalCopyTimeAndInvalidateEarlierTimer() {
+        let fixture = SyntheticClipboard()
+        defer { fixture.pasteboard.releaseGlobally() }
+        fixture.owner.copy("synthetic")
+        fixture.policy.clearOnLock = false
+        fixture.owner.clearForLock()
+        fixture.clock.now = 5
+        fixture.policy.clipboardSeconds = 60
+        fixture.owner.rescheduleCleanup()
+        XCTAssertEqual(fixture.clock.delays, [30, 55])
+        fixture.clock.run(0)
+        XCTAssertEqual(fixture.pasteboard.string(forType: .string), "synthetic")
+        fixture.clock.now = 31
+        fixture.policy.clipboardSeconds = 15
+        fixture.owner.rescheduleCleanup()
+        XCTAssertNil(fixture.pasteboard.string(forType: .string))
+    }
+
+    func testSleepClearsOnlyEnabledOwnedClipboard() async {
+        let fixture = SyntheticClipboard()
+        defer { fixture.pasteboard.releaseGlobally() }
+        let workspace = NotificationCenter()
+        let monitor = VaultAutoLock(idleSeconds: { 0 }, onLock: fixture.owner.clearForLock, stores: { [] })
+        monitor.start(workspace: workspace, distributed: NotificationCenter())
+        func sleepMac() { workspace.post(name: NSWorkspace.willSleepNotification, object: nil) }
+        fixture.owner.copy("synthetic")
+        sleepMac()
+        XCTAssertNil(fixture.pasteboard.string(forType: .string))
+        fixture.owner.copy("synthetic")
+        fixture.pasteboard.clearContents()
+        fixture.pasteboard.setString("external", forType: .string)
+        sleepMac()
+        XCTAssertEqual(fixture.pasteboard.string(forType: .string), "external")
+        fixture.owner.copy("opt-out")
+        fixture.policy.clearClipboard = false
+        sleepMac()
+        XCTAssertEqual(fixture.pasteboard.string(forType: .string), "opt-out")
+    }
+
     func testConfirmedTerminationClearsPasswordsCodesAndProtectedFields() async {
         let fixture = SyntheticClipboard()
         defer { fixture.pasteboard.releaseGlobally() }
@@ -11,7 +50,7 @@ final class ClipboardTests: XCTestCase {
         for value in ["synthetic-password", "123456", "synthetic-protected-field"] {
             XCTAssertTrue(fixture.owner.copy(value))
             XCTAssertEqual(fixture.pasteboard.string(forType: .string), value)
-            fixture.owner.clearOnTermination()
+            fixture.owner.clearOwnedValue()
             XCTAssertNil(fixture.pasteboard.string(forType: .string))
         }
     }
@@ -22,7 +61,7 @@ final class ClipboardTests: XCTestCase {
         fixture.owner.copy("synthetic-password")
         XCTAssertEqual(fixture.clock.delays, [30])
 
-        // A cancelled Quit never calls clearOnTermination.
+        // A cancelled Quit never calls clearOwnedValue.
         XCTAssertEqual(fixture.pasteboard.string(forType: .string), "synthetic-password")
         fixture.clock.run(0)
         XCTAssertNil(fixture.pasteboard.string(forType: .string))
@@ -35,7 +74,7 @@ final class ClipboardTests: XCTestCase {
             fixture.owner.copy("synthetic-password")
             fixture.pasteboard.clearContents()
             XCTAssertTrue(fixture.pasteboard.setString(externalValue, forType: .string))
-            fixture.owner.clearOnTermination()
+            fixture.owner.clearOwnedValue()
             XCTAssertEqual(fixture.pasteboard.string(forType: .string), externalValue)
             fixture.clock.run(fixture.clock.delays.count - 1)
             XCTAssertEqual(fixture.pasteboard.string(forType: .string), externalValue)
@@ -56,13 +95,13 @@ final class ClipboardTests: XCTestCase {
     func testDisabledClearingPreservesCopyOnQuitAndDoesNotScheduleATimer() async {
         let fixture = SyntheticClipboard()
         defer { fixture.pasteboard.releaseGlobally() }
-        fixture.policy.enabled = false
+        fixture.policy.clearClipboard = false
         fixture.owner.copy("synthetic-opt-out-password")
         XCTAssertTrue(fixture.clock.delays.isEmpty)
-        fixture.owner.clearOnTermination()
+        fixture.owner.clearOwnedValue()
         XCTAssertEqual(fixture.pasteboard.string(forType: .string), "synthetic-opt-out-password")
-        fixture.policy.enabled = true
-        fixture.owner.clearOnTermination()
+        fixture.policy.clearClipboard = true
+        fixture.owner.clearOwnedValue()
         XCTAssertNil(fixture.pasteboard.string(forType: .string))
     }
 
@@ -70,12 +109,12 @@ final class ClipboardTests: XCTestCase {
         let fixture = SyntheticClipboard()
         defer { fixture.pasteboard.releaseGlobally() }
         fixture.owner.copy("synthetic-password")
-        fixture.policy.enabled = false
+        fixture.policy.clearClipboard = false
         fixture.clock.run(0)
-        fixture.owner.clearOnTermination()
+        fixture.owner.clearOwnedValue()
         XCTAssertEqual(fixture.pasteboard.string(forType: .string), "synthetic-password")
-        fixture.policy.enabled = true
-        fixture.owner.clearOnTermination()
+        fixture.policy.clearClipboard = true
+        fixture.owner.clearOwnedValue()
         XCTAssertNil(fixture.pasteboard.string(forType: .string))
     }
 
@@ -83,7 +122,7 @@ final class ClipboardTests: XCTestCase {
         let fixture = SyntheticClipboard()
         defer { fixture.pasteboard.releaseGlobally() }
         XCTAssertTrue(fixture.pasteboard.setString("synthetic-external-value", forType: .string))
-        fixture.owner.clearOnTermination()
+        fixture.owner.clearOwnedValue()
         XCTAssertEqual(fixture.pasteboard.string(forType: .string), "synthetic-external-value")
     }
 
@@ -188,25 +227,20 @@ final class ItemEditingDraftTests: XCTestCase {
 @MainActor
 private final class SyntheticClipboard {
     let pasteboard = NSPasteboard(name: .init("KeeLockerTests.Clipboard.\(UUID().uuidString)"))
-    let policy = SyntheticClipboardPolicy()
+    let policy = SecuritySettings()
     let clock = SyntheticClipboardClock()
     let owner: ClipboardOwner
 
     init() {
-        let policy = policy
         let clock = clock
-        owner = ClipboardOwner(pasteboard: pasteboard, shouldClear: { policy.enabled },
+        owner = ClipboardOwner(pasteboard: pasteboard, settings: policy, now: { clock.now },
                                scheduleCleanup: { delay, cleanup in clock.schedule(delay, cleanup) })
     }
 }
 
 @MainActor
-private final class SyntheticClipboardPolicy {
-    var enabled = true
-}
-
-@MainActor
 private final class SyntheticClipboardClock {
+    var now: TimeInterval = 0
     private(set) var delays: [TimeInterval] = []
     private var cleanups: [@MainActor @Sendable () -> Void] = []
 

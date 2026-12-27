@@ -5,6 +5,209 @@ import Darwin
 
 @MainActor
 final class VaultStoreTests: XCTestCase {
+    func testSecuritySettingsPersistAndOnlyExplicitNeverDisablesIdle() throws {
+        let name = "KeeLockerTests.Security.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(-1, forKey: "autoLockMinutes")
+        defaults.set(false, forKey: "clearClipboard")
+        let settings = SecuritySettings(defaults: defaults)
+        XCTAssertEqual(settings.idleMinutes, 5)
+        XCTAssertFalse(settings.clearClipboard)
+        settings.idleMinutes = 0
+        settings.lockOnScreenLock = false
+        settings.lockOnSleep = false
+        settings.clipboardSeconds = 120
+        settings.clearOnLock = false
+        let restored = SecuritySettings(defaults: defaults)
+        XCTAssertEqual(restored.idleMinutes, 0)
+        XCTAssertFalse(restored.lockOnScreenLock)
+        XCTAssertFalse(restored.lockOnSleep)
+        XCTAssertFalse(restored.clearOnLock)
+        XCTAssertEqual(restored.clipboardSeconds, 120)
+    }
+
+    func testLongTimeoutsAndNeverRespectIndependentLockEvents() async {
+        let settings = SecuritySettings()
+        let store = VaultStore(items: MockVault.items)
+        var idle: TimeInterval = 0
+        let monitor = VaultAutoLock(settings: settings, idleSeconds: { idle }) { [store] }
+        for minutes in [1, 3, 5, 10, 15, 30, 60, 120, 180] {
+            settings.idleMinutes = minutes
+            idle = TimeInterval(minutes * 60 - 1)
+            monitor.checkIdle()
+            XCTAssertFalse(store.isLocked)
+            idle += 1
+            monitor.checkIdle()
+            XCTAssertTrue(store.isLocked)
+            store.unlock()
+            await store.waitForUnlock()
+        }
+        settings.idleMinutes = 0
+        settings.lockOnSleep = false
+        settings.lockOnScreenLock = false
+        let center = NotificationCenter()
+        monitor.start(workspace: center, distributed: center)
+        idle = 86400
+        monitor.checkIdle()
+        center.post(name: NSWorkspace.willSleepNotification, object: nil)
+        center.post(name: VaultAutoLock.screenLocked, object: nil)
+        XCTAssertFalse(store.isLocked)
+        center.post(name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
+        XCTAssertTrue(store.isLocked)
+        store.unlock()
+        await store.waitForUnlock()
+        settings.lockOnSleep = true
+        center.post(name: NSWorkspace.willSleepNotification, object: nil)
+        XCTAssertTrue(store.isLocked)
+        store.unlock()
+        await store.waitForUnlock()
+        settings.lockOnScreenLock = true
+        center.post(name: VaultAutoLock.screenLocked, object: nil)
+        XCTAssertTrue(store.isLocked)
+    }
+
+    func testAutoLockUsesCurrentSystemIdleTimeAndLocksEveryWindow() async throws {
+        var idle = 300.0 - 1
+        let first = VaultStore(items: MockVault.items)
+        let second = VaultStore(items: MockVault.items)
+        let empty = VaultStore()
+        let monitor = VaultAutoLock(idleSeconds: { idle }) { [first, second, empty] }
+        first.searchQuery = "Synthetic"
+        first.inspectedEntryID = first.selectedItemID
+        let session = first.sessionID
+        monitor.checkIdle()
+        idle = 0
+        monitor.checkIdle()
+        XCTAssertEqual(first.sessionID, session)
+        XCTAssertFalse(second.isLocked)
+        idle = 300.0
+        monitor.checkIdle()
+        XCTAssertNotEqual(first.sessionID, session)
+        XCTAssertTrue(first.searchQuery.isEmpty)
+        XCTAssertNil(first.inspectedEntryID)
+        XCTAssertEqual(empty.state, .noVault)
+        for store in [first, second] {
+            XCTAssertEqual(store.state, .locked)
+            XCTAssertTrue(store.items.isEmpty)
+            XCTAssertTrue(store.groups.isEmpty)
+            XCTAssertNil(store.selectedEntry)
+        }
+        let locked = first.sessionID
+        monitor.checkIdle()
+        XCTAssertEqual(first.sessionID, locked)
+        idle = 0
+        monitor.checkIdle()
+        first.unlock()
+        await first.waitForUnlock()
+        XCTAssertFalse(first.isLocked)
+        idle = 300.0
+        monitor.checkIdle()
+        XCTAssertTrue(first.isLocked)
+    }
+
+    func testSleepSwitchAndScreenLockRevokeEvenWithRecentInput() async {
+        let workspace = NotificationCenter()
+        let distributed = NotificationCenter()
+        let store = VaultStore(items: MockVault.items)
+        let monitor = VaultAutoLock(idleSeconds: { 0 }) { [store] }
+        monitor.start(workspace: workspace, distributed: distributed)
+        for (center, name) in [(workspace, NSWorkspace.willSleepNotification),
+                               (workspace, NSWorkspace.sessionDidResignActiveNotification),
+                               (distributed, Notification.Name("com.apple.screenIsLocked"))] {
+            workspace.post(name: NSApplication.didResignActiveNotification, object: nil)
+            XCTAssertFalse(store.isLocked)
+            center.post(name: name, object: nil)
+            XCTAssertTrue(store.isLocked)
+            workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
+            XCTAssertTrue(store.isLocked)
+            store.unlock()
+            await store.waitForUnlock()
+        }
+    }
+
+    func testAutoLockInvalidatesAnOpeningVault() async {
+        let repository = SuspendedRepository()
+        let store = VaultStore()
+        store.use(repository)
+        store.unlock(password: "synthetic")
+        while repository.continuation == nil { await Task.yield() }
+        store.autoLock()
+        repository.continuation?.resume(returning: Vault(name: "Late", groups: [], entries: MockVault.items))
+        for _ in 0..<10 { await Task.yield() }
+        XCTAssertEqual(store.state, .locked)
+        XCTAssertTrue(store.items.isEmpty)
+    }
+
+    func testAutoLockCancelsGroupDialogWithoutCreatingEntryDraft() async throws {
+        for dirty in [false, true] {
+            var vault = MemoryVaultRepository().vault
+            vault.isDirty = dirty
+            let store = VaultStore()
+            store.use(MemoryVaultRepository(vault: vault))
+            store.unlock()
+            await store.waitForUnlock()
+            store.isEditingGroup = true
+            store.autoLock()
+            XCTAssertFalse(store.isEditingGroup)
+            XCTAssertEqual(store.hasPausedChanges, dirty)
+            store.unlock()
+            await store.waitForUnlock()
+            XCTAssertFalse(store.hasDraft)
+            XCTAssertEqual(store.isDirty, dirty)
+        }
+    }
+
+    func testAutoLockDuringUpdatePreservesOnlyRejectedDraft() async throws {
+        for reject in [false, true] {
+            let repository = SuspendedRefreshRepository()
+            repository.rejectUpdate = reject
+            let store = VaultStore()
+            store.use(repository)
+            store.unlock()
+            await store.waitForUnlock()
+            var edit = try XCTUnwrap(store.selectedEntry)
+            edit.title = "Synthetic edit"
+            store.editor.draft = ItemEditingDraft(edit)
+            store.hasDraft = true
+            store.run(.updateEntry(edit))
+            store.autoLock()
+            await store.waitForOperation()
+            XCTAssertEqual(store.hasPausedChanges, reject)
+            store.unlock()
+            await store.waitForUnlock()
+            XCTAssertEqual(store.hasDraft, reject)
+            if reject { XCTAssertEqual(store.editor.draft.item.title, edit.title) }
+            else { XCTAssertEqual(store.items.first { $0.id == edit.id }?.title, edit.title) }
+        }
+    }
+
+    func testAutoLockDuringCreationDoesNotRestoreAnAlreadyAppliedDraft() async throws {
+        let repository = SuspendedSelectionRepository()
+        repository.suspendAfterCreation = true
+        let store = VaultStore()
+        store.use(repository)
+        store.unlock()
+        await store.waitForUnlock()
+        let count = store.items.count
+        store.addItem()
+        let draft = try XCTUnwrap(store.newItemDraft)
+        let saving = Task { await store.saveItem(draft) }
+        while repository.continuation == nil { await Task.yield() }
+        store.autoLock()
+        XCTAssertTrue(store.isLocked)
+        XCTAssertFalse(store.canCreateInCurrentScope)
+        repository.completeSelection(.success(try XCTUnwrap(repository.suspendedEntry)))
+        _ = await saving.value
+        XCTAssertEqual(store.state, .locked)
+        XCTAssertTrue(store.items.isEmpty)
+        XCTAssertFalse(store.hasPausedChanges)
+        store.unlock()
+        await store.waitForUnlock()
+        XCTAssertEqual(store.items.count, count + 1)
+        XCTAssertNil(store.newItemDraft)
+    }
+
     func testAttachmentImportRejectsOversizedSparseFiles() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         XCTAssertTrue(FileManager.default.createFile(atPath: url.path, contents: nil))
@@ -886,6 +1089,28 @@ final class VaultStoreTests: XCTestCase {
         XCTAssertEqual(store.visibleItems.count, entries.count)
     }
 
+    func testAppliedUpdateExitsEditingBeforeDeferredRefreshFinishes() async throws {
+        let repository = SuspendedRefreshRepository()
+        let store = VaultStore()
+        store.use(repository)
+        store.unlock()
+        await store.waitForUnlock()
+        var entry = try XCTUnwrap(store.selectedEntry)
+        entry.title = "Changed"
+        store.editor.draft = ItemEditingDraft(entry)
+        store.hasDraft = true
+        store.refreshFromDisk()
+        let saving = Task { await store.saveItem(entry) }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while repository.continuation == nil, ContinuousClock.now < deadline { await Task.yield() }
+        let refresh = try XCTUnwrap(repository.continuation)
+        XCTAssertFalse(store.hasDraft)
+        XCTAssertEqual(store.selectedEntry?.title, entry.title)
+        refresh.resume(returning: nil)
+        let saved = await saving.value
+        XCTAssertTrue(saved)
+    }
+
     func testBusyRefreshRefusesSaveAndLateResultCannotRestoreOldVault() async throws {
         let repository = SuspendedRefreshRepository()
         let store = VaultStore()
@@ -965,6 +1190,99 @@ final class VaultItemValidationTests: XCTestCase {
 
 @MainActor
 final class KdbxIntegrationTests: XCTestCase {
+    func testAutoLockResumesEntryDraftOnlyAfterAuthentication() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("draft.kdbx")
+        try FileManager.default.copyItem(at: fixture(), to: source)
+        let original = try Data(contentsOf: source)
+        let store = VaultStore()
+        store.openFile(source)
+        store.unlock(password: "fixture-password")
+        await store.waitForUnlock()
+        for isNew in [true, false] {
+            if isNew { store.addItem() }
+            else {
+                store.editor.draft = ItemEditingDraft(try XCTUnwrap(store.selectedEntry))
+                store.hasDraft = true
+            }
+            let id = store.editor.draft.item.id
+            store.editor.draft.item.password = " synthetic pending value "
+            store.editor.draft.enterTags("accepted,unfinished")
+            store.autoLock()
+            XCTAssertTrue(store.isLocked)
+            XCTAssertTrue(store.hasPausedChanges)
+            XCTAssertTrue(store.items.isEmpty)
+            XCTAssertNil(store.newItemDraft)
+            XCTAssertTrue(store.editor.draft.item.password.isEmpty)
+            XCTAssertFalse(VaultApplicationDelegate.prepareToTerminate(stores: [store], confirm: { _ in true }))
+            store.openDemo()
+            store.unlock(password: "wrong")
+            await store.waitForUnlock()
+            XCTAssertEqual(store.failure, .wrongPassword)
+            XCTAssertTrue(store.items.isEmpty)
+            store.lock()
+            store.unlock(password: "fixture-password")
+            await store.waitForUnlock()
+            XCTAssertEqual(store.state, .unlocked)
+            XCTAssertFalse(store.hasPausedChanges)
+            XCTAssertTrue(store.hasDraft)
+            XCTAssertEqual(store.newItemDraft != nil, isNew)
+            XCTAssertEqual(store.editor.draft.item.id, id)
+            XCTAssertEqual(store.editor.draft.item.password, " synthetic pending value ")
+            XCTAssertEqual(store.editor.draft.tagInput, "unfinished")
+            XCTAssertTrue(store.editor.draft.tags.contains("accepted"))
+            if isNew {
+                store.cancelNewItem()
+                await store.waitForRefresh()
+            }
+        }
+        XCTAssertEqual(try Data(contentsOf: source), original)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), ["draft.kdbx"])
+        store.lock()
+    }
+
+    func testAutoLockDuringConflictingSavePreservesDirtyEditAndOriginalHash() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("pending.kdbx")
+        try FileManager.default.copyItem(at: fixture(), to: source)
+        let store = VaultStore()
+        store.openFile(source)
+        store.unlock(password: "fixture-password")
+        await store.waitForUnlock()
+        var entry = try XCTUnwrap(store.selectedEntry)
+        entry.title = "Unsaved after conflict"
+        let external = Data("synthetic replacement".utf8)
+        try external.write(to: source)
+        store.updateItem(entry)
+        store.autoLock()
+        XCTAssertTrue(store.isLocked)
+        await store.waitForOperation()
+        XCTAssertTrue(store.hasPausedChanges)
+        XCTAssertTrue(store.items.isEmpty)
+        store.unlock(password: "fixture-password")
+        await store.waitForUnlock()
+        XCTAssertTrue(store.isDirty)
+        XCTAssertEqual(store.operationFailure, .conflict)
+        XCTAssertEqual(store.items.first { $0.id == entry.id }?.title, entry.title)
+        store.run(.save)
+        await store.waitForOperation()
+        XCTAssertEqual(store.operationFailure, .conflict)
+        let copy = directory.appendingPathComponent("copy.kdbx")
+        store.run(.saveAs(copy))
+        await store.waitForOperation()
+        XCTAssertFalse(store.isDirty)
+        XCTAssertEqual(try Data(contentsOf: source), external)
+        store.lock()
+        store.unlock(password: "fixture-password")
+        await store.waitForUnlock()
+        XCTAssertEqual(store.items.first { $0.id == entry.id }?.title, entry.title)
+        store.lock()
+    }
+
     func testConfiguredBackupsSurvivePasswordAndCachedKeySavesWithoutCleanSaveChurn() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -1970,6 +2288,26 @@ final class VaultLoadAdmissionTests: XCTestCase {
         XCTAssertTrue(latestOpening.openGate.entered)
     }
 
+    func testCancelledPauseRetryReportsCancellationAndKeepsPendingWork() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let gate = SynchronousLoadGate()
+        defer { gate.release() }
+        let vault = SyntheticOpenedVault(path: url.path, lockGate: SynchronousLoadGate(released: true))
+        vault.retryGate = gate
+        let repository = RustVaultRepository(url: url, opening: FixedVaultOpening(vault: vault))
+        _ = try await repository.load(password: "", keyFile: nil)
+        repository.pause(draft: nil)
+        repository.lock()
+        let retry = Task { try await repository.load(password: "", keyFile: nil) }
+        try await reached { gate.entered }
+        repository.lock()
+        gate.release()
+        do { _ = try await retry.value; XCTFail("Stale retry returned a vault") }
+        catch { XCTAssertTrue(error is CancellationError) }
+        do { _ = try await repository.load(password: "", keyFile: nil); XCTFail("Bypassed pending edits") }
+        catch { XCTAssertEqual(error as? VaultFailure, .unsupportedDatabase) }
+    }
+
     func testCancellingOrLockingAQueuedRepositoryNeverStartsItsOpen() async throws {
         for cancelTask in [false, true] {
             let admission = VaultLoadAdmission()
@@ -2114,6 +2452,13 @@ private final class SyntheticOpenedVault: CoreVault, @unchecked Sendable {
         CoreSnapshot(info: CoreVaultInfo(name: "Synthetic admitted vault", path: path, dirty: false, rootId: UUID().uuidString, recycleBinId: nil, recycleBinEnabled: true),
                      groups: [], entries: [], customIcons: [])
     }
+    var retryGate: SynchronousLoadGate?
+    private var attemptedPause = false
+    override func pause(draftKey: Data) throws -> CorePausedVault {
+        if attemptedPause { retryGate?.wait() }
+        attemptedPause = true
+        throw CoreError.UnsupportedDatabase
+    }
     override func lock() { lockGate.wait() }
 }
 
@@ -2225,11 +2570,15 @@ private final class SuspendedRefreshRepository: VaultRepository {
     let requiresPassword = false
     private let memory = MemoryVaultRepository()
     var continuation: CheckedContinuation<Vault?, Error>?
+    var rejectUpdate = false
+    func pause(draft: VaultDraft?) { memory.pause(draft: draft) }
+    func acceptResume() { memory.acceptResume() }
     private(set) var commandCount = 0
     func load(password: String, keyFile: URL?) async throws -> Vault { memory.vault }
     func entry(_ id: UUID) async throws -> VaultEntry { try await memory.entry(id) }
     func execute(_ command: VaultCommand) async throws -> VaultCommandResult {
         commandCount += 1
+        if rejectUpdate { throw VaultFailure.invalidOperation }
         return try await memory.execute(command)
     }
     func refresh() async throws -> Vault? {

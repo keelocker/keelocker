@@ -17,6 +17,7 @@ use std::{
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+pub mod pause;
 mod recycle_bin;
 
 struct Session {
@@ -119,7 +120,7 @@ impl CoreVault {
             .canonicalize()
             .map_err(|_| CoreError::ReadFailed)?;
         let (db, hash) = io::load(&path, &key)?;
-        let mut session = Session {
+        Ok(Self::from_session(Session {
             db,
             key,
             path,
@@ -127,11 +128,14 @@ impl CoreVault {
             dirty: false,
             backup_root: None,
             next_save: None,
-        };
-        session.prepare_next_save();
-        Ok(Arc::new(Self {
-            session: Mutex::new(Some(session)),
         }))
+    }
+
+    fn from_session(mut session: Session) -> Arc<Self> {
+        session.prepare_next_save();
+        Arc::new(Self {
+            session: Mutex::new(Some(session)),
+        })
     }
 
     fn guard(&self) -> Result<MutexGuard<'_, Option<Session>>, CoreError> {
@@ -162,19 +166,7 @@ impl CoreVault {
     /// Reopen with normalized credential components, never a cached final KDF key.
     #[uniffi::constructor]
     pub fn open_with_key_material(path: String, material: Vec<u8>) -> Result<Arc<Self>, CoreError> {
-        let material = Zeroizing::new(material);
-        if !material.starts_with(b"KLQ1") || !matches!(material.len(), 36 | 68) {
-            return Err(CoreError::InvalidOperation);
-        }
-        let elements = material[4..]
-            .as_chunks::<32>()
-            .0
-            .iter()
-            .map(|part| part.to_vec())
-            .collect();
-        let key =
-            DatabaseKey::from_key_elements(elements).map_err(|_| CoreError::InvalidOperation)?;
-        Self::open_key(path, key)
+        Self::open_key(path, key_from_material(material)?)
     }
 
     /// Secret, versioned pre-KDF components for the host's session-only quick unlock.
@@ -542,6 +534,20 @@ impl CoreVault {
             s.save_to(&path, if path == s.path { Some(s.hash) } else { None })
         })
     }
+}
+
+fn key_from_material(material: Vec<u8>) -> Result<DatabaseKey, CoreError> {
+    let material = Zeroizing::new(material);
+    if !material.starts_with(b"KLQ1") || !matches!(material.len(), 36 | 68) {
+        return Err(CoreError::InvalidOperation);
+    }
+    let elements = material[4..]
+        .as_chunks::<32>()
+        .0
+        .iter()
+        .map(|part| part.to_vec())
+        .collect();
+    DatabaseKey::from_key_elements(elements).map_err(|_| CoreError::InvalidOperation)
 }
 
 fn validate_edit(edit: &CoreEntryEdit) -> Result<(), CoreError> {

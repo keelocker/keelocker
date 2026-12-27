@@ -5,22 +5,25 @@ import AppKit
 final class ClipboardOwner {
     typealias CleanupScheduler = (TimeInterval, @escaping @MainActor @Sendable () -> Void) -> Void
 
-    static let shared = ClipboardOwner()
+    static let shared = ClipboardOwner(settings: .shared)
 
     private let pasteboard: NSPasteboard
-    private let shouldClear: () -> Bool
+    private let settings: SecuritySettings
+    private let now: () -> TimeInterval
+    private var copiedAt: TimeInterval = 0
+    private var cleanupID = UUID()
     private let scheduleCleanup: CleanupScheduler
     private var ownedChangeCount: Int?
 
     init(pasteboard: NSPasteboard = .general,
-         shouldClear: @escaping () -> Bool = {
-             (UserDefaults.standard.object(forKey: "clearClipboard") as? Bool) ?? true
-         },
+         settings: SecuritySettings,
+         now: @escaping () -> TimeInterval = { Date.timeIntervalSinceReferenceDate },
          scheduleCleanup: @escaping CleanupScheduler = { delay, cleanup in
-             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { cleanup() }
+             DispatchQueue.main.asyncAfter(wallDeadline: .now() + delay) { cleanup() }
          }) {
         self.pasteboard = pasteboard
-        self.shouldClear = shouldClear
+        self.settings = settings
+        self.now = now
         self.scheduleCleanup = scheduleCleanup
     }
 
@@ -30,16 +33,29 @@ final class ClipboardOwner {
         ownedChangeCount = nil
         pasteboard.clearContents()
         guard pasteboard.setString(value, forType: .string) else { return false }
-        let changeCount = pasteboard.changeCount
-        ownedChangeCount = changeCount
-        if shouldClear() {
-            scheduleCleanup(30) { [weak self] in self?.clearIfOwned(changeCount) }
-        }
+        ownedChangeCount = pasteboard.changeCount
+        copiedAt = now()
+        rescheduleCleanup()
         return true
     }
 
-    /// Call only once termination is confirmed; a cancelled Quit keeps its timer.
-    func clearOnTermination() {
+    func rescheduleCleanup() {
+        cleanupID = UUID()
+        guard let changeCount = ownedChangeCount, settings.clearClipboard else { return }
+        let remaining = TimeInterval(settings.clipboardSeconds) - max(0, now() - copiedAt)
+        guard remaining > 0 else { clearIfOwned(changeCount); return }
+        scheduleCleanup(remaining) { [weak self, cleanupID] in
+            guard self?.cleanupID == cleanupID else { return }
+            self?.clearIfOwned(changeCount)
+        }
+    }
+
+    func clearForLock() {
+        if settings.clearOnLock { clearOwnedValue() }
+    }
+
+    /// A cancelled Quit keeps its timer.
+    func clearOwnedValue() {
         guard let ownedChangeCount else { return }
         clearIfOwned(ownedChangeCount)
     }
@@ -50,7 +66,7 @@ final class ClipboardOwner {
             ownedChangeCount = nil
             return
         }
-        guard shouldClear() else { return }
+        guard settings.clearClipboard else { return }
         ownedChangeCount = nil
         pasteboard.clearContents()
     }

@@ -1,6 +1,6 @@
 import Foundation
 
-struct VaultItem: Identifiable, Hashable, Sendable {
+struct VaultItem: Identifiable, Hashable, Sendable, Codable {
     let id: UUID
     var title: String
     var username: String
@@ -26,7 +26,7 @@ struct VaultItem: Identifiable, Hashable, Sendable {
     var historyCount: Int = 0
     // List snapshots omit secrets and must never replace a complete entry.
     var isRedacted = false
-    enum StandardField: String, Sendable {
+    enum StandardField: String, Sendable, Codable {
         case title = "Title", username = "UserName", password = "Password", website = "URL", notes = "Notes"
     }
     var protectedStandardFields: Set<StandardField> = []
@@ -80,7 +80,7 @@ struct VaultItem: Identifiable, Hashable, Sendable {
     }
 }
 
-struct CustomField: Identifiable, Hashable, Sendable {
+struct CustomField: Identifiable, Hashable, Sendable, Codable {
     let id: UUID
     var name: String
     var value: String
@@ -94,7 +94,7 @@ struct CustomField: Identifiable, Hashable, Sendable {
     }
 }
 
-struct OneTimePassword: Hashable, Sendable {
+struct OneTimePassword: Hashable, Sendable, Codable {
     var code: String
     var period: Int
 
@@ -132,7 +132,7 @@ extension VaultItem {
     }
 }
 
-struct VaultGroup: Identifiable, Hashable, Sendable {
+struct VaultGroup: Identifiable, Hashable, Sendable, Codable {
     let id: UUID
     var name: String
     var parentID: UUID?
@@ -151,7 +151,7 @@ struct VaultGroup: Identifiable, Hashable, Sendable {
     static let sampleGroups = [root, work, projects, personal, finance, travel]
 }
 
-enum ItemColor: String, Hashable, Sendable {
+enum ItemColor: String, Hashable, Sendable, Codable {
     case indigo
     case blue
     case cyan
@@ -163,13 +163,13 @@ enum ItemColor: String, Hashable, Sendable {
     case graphite
 }
 
-struct VaultCustomIcon: Identifiable, Hashable, Sendable {
+struct VaultCustomIcon: Identifiable, Hashable, Sendable, Codable {
     let id: UUID
     var name: String
     let data: Data
 }
 
-enum VaultEntryIcon: Hashable, Sendable {
+enum VaultEntryIcon: Hashable, Sendable, Codable {
     case builtIn(UInt64)
     case custom(VaultCustomIcon)
     case imported(VaultCustomIcon)

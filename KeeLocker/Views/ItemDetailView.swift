@@ -15,8 +15,8 @@ struct ItemDetailView: View {
     let availableTags: [VaultTagSummary]
     let onSelectTag: ((String) -> Void)?
     let onSelectGroup: ((VaultGroup) -> Void)?
-    @State private var draft: ItemEditingDraft
-    @State private var isEditing = false
+    @Binding private var draft: ItemEditingDraft
+    private var isEditing: Bool { isNew || (hasDraft && draft.item.id == item.id) }
     @State private var headerWidth: CGFloat = 0
     @State private var showsPassword = false
     @State private var copiedValue: CopiedValue?
@@ -36,6 +36,7 @@ struct ItemDetailView: View {
 
     init(item: Binding<VaultItem>, canEdit: Bool = true, canFavorite: Bool = true,
          hasDraft: Binding<Bool> = .constant(false), isNew: Bool = false,
+         draft: Binding<ItemEditingDraft> = .constant(ItemEditingDraft()),
          onSave: ((VaultItem) async -> Bool)? = nil,
          onBeginEditing: (() -> Bool)? = nil, onCancel: (() -> Void)? = nil,
          customIcons: [VaultCustomIcon] = [], availableTags: [VaultTagSummary] = [],
@@ -53,8 +54,7 @@ struct ItemDetailView: View {
         self.availableTags = availableTags
         self.onSelectTag = onSelectTag
         self.onSelectGroup = onSelectGroup
-        _draft = State(initialValue: ItemEditingDraft(isNew ? item.wrappedValue : .empty))
-        _isEditing = State(initialValue: isNew)
+        _draft = draft
     }
 
     private var presentedItem: VaultItem {
@@ -88,7 +88,6 @@ struct ItemDetailView: View {
         }
         .onDisappear {
             invalidateIconImport()
-            draft = ItemEditingDraft()
             showsPassword = false
         }
         .fileImporter(isPresented: $importsIcon, allowedContentTypes: [.image]) { [token = iconImportToken] result in
@@ -218,7 +217,6 @@ struct ItemDetailView: View {
                 invalidateIconImport()
                 showsIconPicker = false
                 draft = ItemEditingDraft()
-                isEditing = false
                 if let onCancel { onCancel() }
                 else { hasDraft = false }
             }
@@ -228,17 +226,11 @@ struct ItemDetailView: View {
                 draft.item.modifiedAt = .now
                 let savedItem = draft.savedItem
                 if let onSave {
-                    Task {
-                        if await onSave(savedItem) {
-                            draft = ItemEditingDraft()
-                            isEditing = false
-                            hasDraft = false
-                        }
-                    }
+                    // The store commits the draft and exits editing together.
+                    Task { _ = await onSave(savedItem) }
                 } else {
                     item = savedItem
                     draft = ItemEditingDraft()
-                    isEditing = false
                     hasDraft = false
                 }
             }
@@ -249,7 +241,6 @@ struct ItemDetailView: View {
                 showsPassword = false
                 copiedValue = nil
                 draft = ItemEditingDraft(item)
-                isEditing = true
                 hasDraft = true
             }
             .disabled(!canEdit || isImportingIcon || isDownloadingIcon)
@@ -575,65 +566,6 @@ struct ItemDetailView: View {
                 iconDownloadFailure = true
             }
         }
-    }
-}
-
-struct ItemEditingDraft {
-    var item: VaultItem
-    private(set) var tags: [String]
-    var tagInput = ""
-
-    init(_ item: VaultItem = .empty) {
-        self.item = item
-        tags = Self.uniqueTags(item.tags)
-    }
-
-    mutating func enterTags(_ text: String) {
-        guard text.rangeOfCharacter(from: VaultTagChange.separators) != nil else {
-            if tagInput != text { tagInput = text }
-            return
-        }
-        let parts = text.components(separatedBy: VaultTagChange.separators)
-        tagInput = parts.last ?? ""
-        tags = Self.uniqueTags(tags + parts.dropLast())
-    }
-
-    mutating func commitTag(_ tag: String) {
-        tags = Self.uniqueTags(tags + [tag])
-        tagInput = ""
-    }
-
-    mutating func removeTag(_ tag: String) {
-        tags.removeAll { $0 == tag }
-    }
-
-    func tagSuggestions(from availableTags: [VaultTagSummary]) -> [String] {
-        let prefix = VaultItem.tagKey(tagInput)
-        guard !prefix.isEmpty else { return [] }
-        let selected = Set(tags.map(VaultItem.tagKey))
-        return availableTags.lazy.filter { tag in
-            !selected.contains(tag.id) && tag.id.hasPrefix(prefix)
-        }.prefix(6).map(\.name)
-    }
-
-    static func uniqueTags(_ tags: [String]) -> [String] {
-        var seen = Set<String>()
-        return tags.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty && seen.insert(VaultItem.tagKey($0)).inserted }
-    }
-
-    var hasReservedTag: Bool {
-        // Other clients can store a differently cased spelling as an ordinary tag.
-        VaultTagChange.isReserved(tagInput) || tags.contains {
-            VaultTagChange.isReserved($0) && !item.tags.contains($0)
-        }
-    }
-
-    var savedItem: VaultItem {
-        var saved = item
-        let edited = Self.uniqueTags(tags + tagInput.components(separatedBy: VaultTagChange.separators))
-        if edited != Self.uniqueTags(item.tags) { saved.tags = edited }
-        return saved
     }
 }
 

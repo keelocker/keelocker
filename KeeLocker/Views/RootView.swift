@@ -25,6 +25,7 @@ struct RootView: View {
                 LockedVaultView(
                     filename: store.fileURL?.lastPathComponent,
                     hasVault: store.state != .noVault,
+                    hasPausedChanges: store.hasPausedChanges,
                     onUnlock: requestUnlock,
                     onOpen: openVault,
                     onDemo: store.openDemo
@@ -94,6 +95,10 @@ struct RootView: View {
         .onChange(of: store.state) { _, state in
             if state == .unlocked { showsUnlock = false }
         }
+        .onChange(of: store.autoLockRevision) {
+            recoveryAfterUnlockDismissal = nil
+            showsUnlock = false
+        }
     }
 
     @MainActor
@@ -110,6 +115,7 @@ struct RootView: View {
     }
 
     private func requestUnlock() {
+        guard !store.isBusy else { return }
         if store.requiresPassword { showsUnlock = true } else { store.unlock() }
     }
 
@@ -131,7 +137,7 @@ struct RootView: View {
         panel.canChooseFiles = true
         panel.prompt = "Open Vault"
         let session = store.sessionID
-        panel.begin { response in
+        VaultDialogs.begin(panel) { response in
             guard response == .OK, let url = panel.url, store.sessionID == session,
                   VaultDialogs.mayLeave(store) else { return }
             store.openFile(url)
@@ -227,6 +233,7 @@ struct RootView: View {
 
     @ViewBuilder
     private var detailColumn: some View {
+        @Bindable var editor = store.editor
         if let draft = store.newItemDraft {
             ItemDetailView(
                 item: .constant(draft),
@@ -234,7 +241,11 @@ struct RootView: View {
                 canFavorite: store.capabilities.canFavorite,
                 hasDraft: $store.hasDraft,
                 isNew: true,
-                onSave: { item in await store.saveItem(item) },
+                draft: $editor.draft,
+                onSave: { [session = store.sessionID] item in
+                    guard store.sessionID == session else { return false }
+                    return await store.saveItem(item)
+                },
                 onCancel: store.cancelNewItem,
                 customIcons: store.customIcons,
                 availableTags: store.tagSummaries
@@ -252,7 +263,11 @@ struct RootView: View {
                 canEdit: store.canEditEntry(id: selectedID) && store.selectedEntry != nil && !store.isBusy,
                 canFavorite: store.capabilities.canFavorite && !store.isInRecycleBin(id: selectedID),
                 hasDraft: $store.hasDraft,
-                onSave: { item in await store.saveItem(item) },
+                draft: $editor.draft,
+                onSave: { [session = store.sessionID] item in
+                    guard store.sessionID == session else { return false }
+                    return await store.saveItem(item)
+                },
                 onBeginEditing: { !store.isBusy && store.canEditEntry(id: selectedID) && store.selectedEntry != nil },
                 customIcons: store.customIcons,
                 availableTags: store.tagSummaries,
@@ -587,6 +602,7 @@ private struct TitlebarSplitResizeMonitor: NSViewRepresentable {
 private struct LockedVaultView: View {
     let filename: String?
     let hasVault: Bool
+    let hasPausedChanges: Bool
     let onUnlock: () -> Void
     let onOpen: () -> Void
     let onDemo: () -> Void
@@ -615,6 +631,10 @@ private struct LockedVaultView: View {
                     Text(filename ?? "Open a KeePass database to get started.")
                         .font(.body)
                         .foregroundStyle(.secondary)
+                    if hasPausedChanges {
+                        Text("Unlock to continue editing.")
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 Button(action: hasVault ? onUnlock : onOpen) {

@@ -175,7 +175,10 @@ struct SidebarView: View {
             .accessibilityIdentifier("sidebar.settings")
 
             Button {
-                if VaultDialogs.mayLeave(store) { store.lock() }
+                if VaultDialogs.mayLeave(store) {
+                    store.lock()
+                    ClipboardOwner.shared.clearForLock()
+                }
             } label: {
                 Image(systemName: "lock")
             }

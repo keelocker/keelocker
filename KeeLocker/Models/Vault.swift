@@ -12,6 +12,7 @@ struct Vault: Sendable {
     var customIcons: [VaultCustomIcon] = []
     var recycleBinID: UUID? = nil
     var recycleBinEnabled = true
+    var resumedDraft: VaultDraft?
 
     var recycledGroupIDs: Set<UUID> {
         VaultGroupTree.recycleBinGroups(recycleBinID, in: groups)
@@ -149,8 +150,72 @@ struct VaultTagChange: Sendable {
     }
 }
 
-struct AttachmentMetadata: Identifiable, Hashable, Sendable {
+struct AttachmentMetadata: Identifiable, Hashable, Sendable, Codable {
     var name: String
     var size: UInt64
     var id: String { name }
+}
+
+struct VaultDraft: Codable, Sendable {
+    let edit: ItemEditingDraft
+    let isNew: Bool
+}
+
+struct ItemEditingDraft: Codable, Sendable {
+    var item: VaultItem
+    private(set) var tags: [String]
+    var tagInput = ""
+
+    init(_ item: VaultItem = .empty) {
+        self.item = item
+        tags = Self.uniqueTags(item.tags)
+    }
+
+    mutating func enterTags(_ text: String) {
+        guard text.rangeOfCharacter(from: VaultTagChange.separators) != nil else {
+            if tagInput != text { tagInput = text }
+            return
+        }
+        let parts = text.components(separatedBy: VaultTagChange.separators)
+        tagInput = parts.last ?? ""
+        tags = Self.uniqueTags(tags + parts.dropLast())
+    }
+
+    mutating func commitTag(_ tag: String) {
+        tags = Self.uniqueTags(tags + [tag])
+        tagInput = ""
+    }
+
+    mutating func removeTag(_ tag: String) {
+        tags.removeAll { $0 == tag }
+    }
+
+    func tagSuggestions(from availableTags: [VaultTagSummary]) -> [String] {
+        let prefix = VaultItem.tagKey(tagInput)
+        guard !prefix.isEmpty else { return [] }
+        let selected = Set(tags.map(VaultItem.tagKey))
+        return availableTags.lazy.filter { tag in
+            !selected.contains(tag.id) && tag.id.hasPrefix(prefix)
+        }.prefix(6).map(\.name)
+    }
+
+    static func uniqueTags(_ tags: [String]) -> [String] {
+        var seen = Set<String>()
+        return tags.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && seen.insert(VaultItem.tagKey($0)).inserted }
+    }
+
+    var hasReservedTag: Bool {
+        // Other clients can store a differently cased spelling as an ordinary tag.
+        VaultTagChange.isReserved(tagInput) || tags.contains {
+            VaultTagChange.isReserved($0) && !item.tags.contains($0)
+        }
+    }
+
+    var savedItem: VaultItem {
+        var saved = item
+        let edited = Self.uniqueTags(tags + tagInput.components(separatedBy: VaultTagChange.separators))
+        if edited != Self.uniqueTags(item.tags) { saved.tags = edited }
+        return saved
+    }
 }

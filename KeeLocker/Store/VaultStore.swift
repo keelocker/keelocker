@@ -1,5 +1,13 @@
 import Foundation
 import KeeLockerBrowserProtocol
+import Observation
+
+// Observe keystrokes in the editor alone. Give every session its own binding
+// target so a closing editor cannot write into the next vault.
+@MainActor @Observable
+final class VaultEditor {
+    var draft = ItemEditingDraft()
+}
 
 @MainActor
 final class VaultStore: ObservableObject {
@@ -8,6 +16,14 @@ final class VaultStore: ObservableObject {
     @Published var selectedItemID: VaultItem.ID? { didSet { if oldValue != selectedItemID { loadSelection() } } }
     @Published private(set) var selectedEntry: VaultEntry?
     @Published private(set) var newItemDraft: VaultEntry?
+    private(set) var editor = VaultEditor()
+    @Published private(set) var hasPausedChanges = false
+    var isEditingGroup = false {
+        didSet { hasDraft = isEditingGroup }
+    }
+    @Published private(set) var autoLockRevision = UUID()
+    @Published private var lockAfterOperation = false
+    private var pausedFailure: VaultFailure?
     @Published private(set) var isBusy = false
     @Published private(set) var isDirty = false
     @Published var operationFailure: VaultFailure? {
@@ -54,6 +70,7 @@ final class VaultStore: ObservableObject {
     private let quickUnlock: (any QuickUnlockService)?
     private let backupDirectory: URL?
     private var quickUnlockRegistration: QuickUnlockRegistration?
+    private var openedURL: URL?
     private var unlockTask: Task<Void, Never>?
     private var generation = UUID()
     private(set) var browserVaultIdentity = UUID()
@@ -110,7 +127,7 @@ final class VaultStore: ObservableObject {
         apply(memory.vault)
     }
 
-    var isLocked: Bool { state != .unlocked }
+    var isLocked: Bool { state != .unlocked || lockAfterOperation }
     var sessionID: UUID { generation }
     var requiresPassword: Bool { repository?.requiresPassword ?? false }
     var supportsRecovery: Bool { repository?.supportsRecovery == true && fileURL != nil }
@@ -166,21 +183,25 @@ final class VaultStore: ObservableObject {
     }
 
     func openFile(_ url: URL) {
+        guard !hasPausedChanges, !lockAfterOperation else { return }
         use(RustVaultRepository(url: url, backupDirectory: backupDirectory), fileURL: url)
         preferences?.set(url.path, forKey: "lastVaultPath")
     }
 
     func use(_ repository: any VaultRepository, fileURL: URL? = nil) {
+        guard !hasPausedChanges, !lockAfterOperation else { return }
         lock()
         browserVaultIdentity = UUID()
         self.repository = repository
         self.fileURL = fileURL
+        openedURL = nil
         capabilities = repository.capabilities
         state = .locked
         refreshQuickUnlockAvailability()
     }
 
     func openDemo() {
+        guard !hasPausedChanges, !lockAfterOperation else { return }
         use(MemoryVaultRepository())
         unlock()
     }
@@ -285,7 +306,7 @@ final class VaultStore: ObservableObject {
         guard let group = groupCreationParent else { return }
 
         selectionBeforeNewItem = selectedItemID
-        newItemDraft = VaultItem(
+        let item = VaultItem(
             title: "New login",
             username: "",
             password: "",
@@ -299,6 +320,8 @@ final class VaultStore: ObservableObject {
             modifiedAt: .now,
             createdAt: .now
         )
+        newItemDraft = item
+        editor.draft = ItemEditingDraft(item)
         hasDraft = true
         selectedItemID = nil
     }
@@ -306,15 +329,43 @@ final class VaultStore: ObservableObject {
     func cancelNewItem() {
         guard !isBusy, newItemDraft != nil else { return }
         newItemDraft = nil
+        editor.draft = ItemEditingDraft()
         selectedItemID = selectionBeforeNewItem
         selectionBeforeNewItem = nil
         reconcileSelection()
         hasDraft = false
     }
 
+    func autoLock() {
+        guard !lockAfterOperation, state != .noVault else { return }
+        autoLockRevision = UUID()
+        if state == .unlocked, operationTask != nil {
+            // A mutation can still become dirty or commit a Save As. Deny UI
+            // and browser access now, then preserve its actual outcome.
+            lockAfterOperation = true
+            pauseAutomaticIcons()
+            inspectedEntryID = nil
+            isInspectingBackups = false
+            return
+        }
+        finishAutoLock()
+    }
+
+    private func finishAutoLock() {
+        if state == .unlocked, isDirty || (hasDraft && !isEditingGroup) {
+            let draft = hasDraft && !isEditingGroup ? VaultDraft(edit: editor.draft, isNew: newItemDraft != nil) : nil
+            repository?.pause(draft: draft)
+            hasPausedChanges = true
+            pausedFailure = isDirty ? operationFailure : nil
+        }
+        lockAfterOperation = false
+        lock()
+    }
+
     func lock() {
+        guard !lockAfterOperation else { return }
         quickUnlock?.cancel(request: generation)
-        quickUnlockRegistration = nil
+        if !hasPausedChanges { quickUnlockRegistration = nil }
         generation = UUID()
         state = repository == nil ? .noVault : .locked
         pauseAutomaticIcons()
@@ -338,6 +389,7 @@ final class VaultStore: ObservableObject {
         selectedEntry = nil
         isBusy = false
         isDirty = false
+        isEditingGroup = false
         hasDraft = false
         inspectedEntryID = nil
         isInspectingBackups = false
@@ -347,6 +399,8 @@ final class VaultStore: ObservableObject {
         items = []
         tagSummaries = []
         newItemDraft = nil
+        editor.draft = ItemEditingDraft()
+        editor = VaultEditor()
         selectionBeforeNewItem = nil
         groups = []
         recycleBinID = nil
@@ -362,13 +416,35 @@ final class VaultStore: ObservableObject {
         refreshQuickUnlockAvailability()
     }
 
+    // Before the first open a selected URL may itself be an alias. Afterward
+    // only the repository's immutable identity may authorize cache operations.
+    private var quickUnlockURL: URL? {
+        guard let openedURL else { return fileURL }
+        return openedURL.resolvingSymlinksInPath().standardizedFileURL.path == openedURL.standardizedFileURL.path
+            ? openedURL : nil
+    }
+
     func refreshQuickUnlockAvailability() {
         touchIDAvailable = quickUnlock?.isAvailable ?? false
-        canQuickUnlock = canEnableTouchID && fileURL.map { quickUnlock?.contains($0) == true } == true
+        canQuickUnlock = canEnableTouchID && availableQuickUnlockRegistration != nil
+    }
+
+    private var availableQuickUnlockRegistration: QuickUnlockRegistration? {
+        guard let url = quickUnlockURL, let registration = quickUnlock?.registration(for: url),
+              openedURL == nil || registration.matchesOpenedVault(openedURL),
+              !hasPausedChanges || registration == quickUnlockRegistration else { return nil }
+        return registration
     }
 
     func forgetQuickUnlock() {
-        if let fileURL { quickUnlock?.forget(fileURL) }
+        if let openedURL {
+            if let registration = quickUnlock?.registration(for: openedURL),
+               registration.matchesOpenedVault(openedURL) {
+                quickUnlock?.forget(registration)
+            }
+        } else if let fileURL {
+            quickUnlock?.forget(fileURL)
+        }
         quickUnlockRegistration = nil
         quickUnlockFailure = nil
         refreshQuickUnlockAvailability()
@@ -386,13 +462,17 @@ final class VaultStore: ObservableObject {
         generation = request
         state = .unlocking
         quickUnlockFailure = nil
-        let attempt = repository.supportsQuickUnlock ? fileURL.flatMap { quickUnlock?.enrollmentAttempt(for: $0) } : nil
+        // A paused snapshot still uses the original credentials, even if a
+        // different key now opens the file at this path.
+        let resuming = hasPausedChanges
+        let attempt = !resuming && repository.supportsQuickUnlock
+            ? quickUnlockURL.flatMap { quickUnlock?.enrollmentAttempt(for: $0) } : nil
         unlockTask = Task { [weak self] in
             do {
                 let vault = try await repository.load(password: password, keyFile: keyFile)
                 guard !Task.isCancelled, let self, self.generation == request else { return }
                 let url = vault.fileURL ?? self.fileURL
-                var registration: QuickUnlockRegistration?
+                var registration = resuming ? self.quickUnlockRegistration : nil
                 if let quickUnlock = self.quickUnlock, let url, let attempt, quickUnlock.isAvailable {
                     do {
                         let enrollment = try quickUnlock.prepareEnrollment(for: url, request: request, attempt: attempt)
@@ -406,11 +486,11 @@ final class VaultStore: ObservableObject {
                         guard !Task.isCancelled, self.generation == request else { return }
                         self.quickUnlockFailure = error is CancellationError ? .cancelled : (error as? QuickUnlockFailure) ?? .storageFailed
                     }
-                } else if let attempt {
+                } else if let attempt, let url, attempt.matchesOpenedVault(url) {
                     self.quickUnlock?.forget(attempt)
                 }
                 guard !Task.isCancelled, self.generation == request else { return }
-                self.apply(vault)
+                self.acceptUnlock(vault)
                 self.quickUnlockRegistration = registration
                 self.unlockTask = nil
             } catch {
@@ -424,8 +504,8 @@ final class VaultStore: ObservableObject {
     func unlockWithTouchID() {
         refreshQuickUnlockAvailability()
         guard isLocked, !isBusy, state != .unlocking, canQuickUnlock,
-              let repository, let quickUnlock, let url = fileURL,
-              let registration = quickUnlock.registration(for: url) else { return }
+              let repository, let quickUnlock,
+              let registration = availableQuickUnlockRegistration else { return }
         let request = UUID()
         generation = request
         state = .unlocking
@@ -441,7 +521,7 @@ final class VaultStore: ObservableObject {
                     repository.lock()
                     throw QuickUnlockFailure.missingKey
                 }
-                self.apply(vault)
+                self.acceptUnlock(vault)
                 self.quickUnlockRegistration = registration
                 self.unlockTask = nil
             } catch {
@@ -458,6 +538,22 @@ final class VaultStore: ObservableObject {
                 self.refreshQuickUnlockAvailability()
                 self.unlockTask = nil
             }
+        }
+    }
+
+    private func acceptUnlock(_ vault: Vault) {
+        repository?.acceptResume()
+        hasPausedChanges = false
+        operationFailure = pausedFailure
+        pausedFailure = nil
+        if let draft = vault.resumedDraft {
+            editor.draft = draft.edit
+            hasDraft = true
+            if draft.isNew { newItemDraft = draft.edit.item }
+        }
+        apply(vault)
+        if let draft = vault.resumedDraft, !draft.isNew {
+            selectedItemID = draft.edit.item.id
         }
     }
 
@@ -481,6 +577,12 @@ final class VaultStore: ObservableObject {
         operationFailure = nil
         lastCommandApplied = false
         operationTask = Task { [weak self] in
+            defer {
+                if let self, self.generation == request {
+                    self.operationTask = nil
+                    if self.lockAfterOperation { self.finishAutoLock() }
+                }
+            }
             do {
                 let result = try await repository.execute(command)
                 guard !Task.isCancelled, let self, self.generation == request else { return }
@@ -492,6 +594,7 @@ final class VaultStore: ObservableObject {
                 self.apply(result.vault)
                 if case .reload = command {
                     self.newItemDraft = nil
+                    self.editor.draft = ItemEditingDraft()
                     self.selectionBeforeNewItem = nil
                     self.hasDraft = false
                     self.editorGeneration = UUID()
@@ -515,6 +618,10 @@ final class VaultStore: ObservableObject {
                 if case .createEntry(let draft) = command, self.newItemDraft?.id == draft.id {
                     self.newItemDraft = nil
                     self.selectionBeforeNewItem = nil
+                    self.editor.draft = ItemEditingDraft()
+                    self.hasDraft = false
+                } else if case .updateEntry(let edit) = command, self.editor.draft.item.id == edit.id {
+                    self.editor.draft = ItemEditingDraft()
                     self.hasDraft = false
                 }
                 self.operationFailure = result.saveFailure
@@ -661,7 +768,7 @@ final class VaultStore: ObservableObject {
     }
 
     func refreshOTP() async {
-        guard let id = selectedItemID, selectedEntry?.oneTimePassword != nil, !isBusy, let repository else { return }
+        guard !isLocked, let id = selectedItemID, selectedEntry?.oneTimePassword != nil, !isBusy, let repository else { return }
         let request = generation
         if let entry = try? await repository.entry(id), request == generation, selectedItemID == id {
             selectedEntry?.oneTimePassword = entry.oneTimePassword
@@ -722,6 +829,7 @@ final class VaultStore: ObservableObject {
                 browserVaultIdentity = UUID()
             }
             fileURL = url
+            openedURL = url
             preferences?.set(url.path, forKey: "lastVaultPath")
         }
         state = .unlocked
@@ -739,7 +847,7 @@ final class VaultStore: ObservableObject {
             else { sidebarSelection = ordinaryGroups.first(where: { $0.id == old.id }).map(SidebarSelection.group) ?? .allItems }
         }
         if sidebarSelection == .recycleBin, !showsRecycleBin { sidebarSelection = .allItems }
-        reconcileSelection()
+        if vault.resumedDraft == nil { reconcileSelection() }
         refreshIfNeeded()
         scheduleAutomaticIcons()
     }

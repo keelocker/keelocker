@@ -79,6 +79,58 @@ history result so a revoked task cannot restore stale versions.
 
 These are deliberate invariants covered by tests, not suggestions to simplify task handling.
 
+## Automatic locking
+
+[VaultAutoLock](../KeeLocker/Data/macOS/VaultAutoLock.swift) observes sleep and
+session deactivation through NSWorkspace. Screen lock also uses the distributed
+`com.apple.screenIsLocked` notification, an undocumented macOS signal. The
+process checks elapsed time since any input in the login session once per second,
+including during modal panels. It never records individual events. Settings →
+Security stores a single app-wide policy in UserDefaults. The idle deadline
+defaults to five minutes. Only an explicit Never (zero) disables it. The timer
+and browser read the same live settings. Sleep and screen lock default to
+enabled and can be disabled separately. Session deactivation is unconditional.
+The app never persists an unlocked session across launches. Scheduling
+or suspension can delay notification delivery and timers. The browser checks idle
+time again before serving requests and after waiting for approval or an entry.
+
+Clean stores use normal Lock. Auto-lock cancels pending unlocks, dismisses
+inspectors and invalidates open dialogs. Unconfirmed native group and tag
+dialogs are cancelled. A command already admitted can still commit, change the
+file path or report a failed save. The store blocks UI and browser access
+immediately and waits for that result before deciding what work to preserve.
+Wake and session activation never unlock a vault.
+
+An unfinished entry or a dirty session needs the original snapshot, even if
+another writer changes the file. The store detaches the live handle and the
+adapter performs these steps off the main actor.
+
+1. Encrypt the complete editor draft, including unfinished tags, using a fresh
+   CryptoKit AES-256-GCM key. Put only that fixed-size key under a temporary
+   random metadata ID in the in-memory KDBX. This keeps draft size out of the
+   vault's XML budget. The demo keeps its existing in-memory semantics.
+2. [Pause](../crates/keelocker-core/src/vault/pause.rs) uses the bounded KDBX
+   writer, original credentials and imported KDF settings. Validate the round
+   trip before releasing the database and key. Keep the canonical path, original
+   hash, backup location and dirty flag. No files or backups are written.
+3. Authenticate the snapshot with the original password and key file or the
+   session Quick Unlock registration held at auto-lock, if it is still current.
+   Password resume skips enrollment so a newer registration for the file stays
+   usable. Remove the temporary metadata before exposing the session.
+   Authenticate and decode the draft. Only a current, accepted unlock consumes
+   the snapshot. Failed or cancelled attempts retain it.
+   File monitoring and save conflict checks still use the last accepted source.
+
+If the writer cannot represent an unsaved model within the normal limits, the
+core drops its credentials and keeps that model in RAM behind a small encrypted
+KDBX requiring the same credentials. **That exceptional model remains decrypted
+in memory.** If even sealing the recovery state fails, the adapter isolates
+the detached session and draft for a retry on the next unlock attempt. It never
+replaces them with a clean disk load. These failure paths prioritize preserving
+unsaved work and deny UI and browser access. A process memory dump is outside
+this protection boundary. Quit, window close and replacement must wait until
+the user has unlocked and resolved the pending changes.
+
 ## Session Quick Unlock
 
 `VaultStore` accepts an optional `QuickUnlockService`. Production injects the
@@ -284,9 +336,12 @@ The sheet explains that export requires a new filename.
 [ClipboardOwner](../KeeLocker/Data/macOS/ClipboardOwner.swift) owns the most
 recent value copied by KeeLocker through the pasteboard change count; it retains
 no copy of that value. When clipboard clearing is enabled, it clears that owned
-value after the timeout or confirmed application termination. Recheck ownership
-and the preference when clearing. A cancelled Quit keeps the pending cleanup;
-another application's clipboard write must survive both timeout and termination.
+value on timeout or confirmed termination. The additional clear-on-lock
+preference covers both manual and automatic locks. Both default to enabled.
+Changing the timeout (default 30 seconds) invalidates the previous timer and
+recalculates the deadline from the original copy time. Recheck ownership
+and the preference when clearing. A cancelled Quit keeps the pending cleanup.
+Another application's clipboard write must survive all three events.
 
 ## External changes and conflicts
 

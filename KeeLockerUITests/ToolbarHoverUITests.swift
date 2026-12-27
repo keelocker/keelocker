@@ -4,6 +4,90 @@ import Carbon
 
 @MainActor
 final class ToolbarHoverUITests: XCTestCase {
+    func testAutoLockHidesDraftAndResumesUnfinishedTags() {
+        useASCIIKeyboard()
+        let app = XCUIApplication()
+        let id = UUID().uuidString
+        app.launchArguments = ["--disable-updates", "--demo-vault", "--ignore-last-vault", "-automaticallyDownloadWebsiteIcons", "NO"]
+        app.launchEnvironment["KEELOCKER_TEST_LOCK_ID"] = id
+        app.launch()
+        app.activate()
+        defer { app.terminate() }
+
+        let add = app.buttons["toolbar.add"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        add.click()
+        let input = app.textFields["entry.tagInput"]
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.click()
+        input.typeText("123")
+        XCTAssertTrue(waitForValue("123", on: input))
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name("KeeLockerUITests.Lock." + id), object: nil, userInfo: nil, deliverImmediately: true)
+        XCTAssertTrue(app.staticTexts["KeeLocker is locked"].waitForExistence(timeout: 5))
+        XCTAssertFalse(input.exists)
+        XCTAssertFalse(app.buttons["sidebar.lock"].exists)
+        app.buttons["Unlock vault"].click()
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForValue("123", on: input))
+        app.buttons["Cancel"].click()
+        XCTAssertTrue(app.buttons["sidebar.lock"].waitForExistence(timeout: 5))
+    }
+
+    func testAutoLockDismissesTagDialog() {
+        let app = XCUIApplication()
+        let preferences = isolateSidebarPreferences(for: app)
+        let id = UUID().uuidString
+        app.launchArguments = ["--disable-updates", "--demo-vault", "--ignore-last-vault"]
+        app.launchEnvironment["KEELOCKER_TEST_LOCK_ID"] = id
+        app.launch()
+        app.activate()
+        defer {
+            app.terminate()
+            UserDefaults(suiteName: preferences)?.removePersistentDomain(forName: preferences)
+        }
+        let groups = app.buttons["sidebar.section.groups"]
+        XCTAssertTrue(groups.waitForExistence(timeout: 5))
+        groups.click()
+        let travel = app.buttons["sidebar.tag.travel"]
+        XCTAssertTrue(travel.waitForExistence(timeout: 5))
+        travel.rightClick()
+        app.windows.menuItems["Rename Tag"].click()
+        let name = app.textFields.matching(NSPredicate(format: "label == %@", "Tag name")).firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name("KeeLockerUITests.Lock." + id), object: nil, userInfo: nil, deliverImmediately: true)
+        XCTAssertTrue(app.staticTexts["KeeLocker is locked"].waitForExistence(timeout: 5))
+        XCTAssertFalse(name.exists)
+        app.buttons["Unlock vault"].click()
+        XCTAssertTrue(travel.waitForExistence(timeout: 5))
+    }
+
+    func testSecuritySettingsOfferLongTimeoutsAndNever() {
+        let app = XCUIApplication()
+        let id = UUID().uuidString
+        app.launchArguments = ["--disable-updates", "--demo-vault", "--ignore-last-vault", "-automaticallyDownloadWebsiteIcons", "NO"]
+        app.launchEnvironment["KEELOCKER_TEST_LOCK_ID"] = id
+        app.launch()
+        app.activate()
+        defer { app.terminate() }
+        app.menuBars.menuBarItems["KeeLocker"].click()
+        app.menuItems["Settings…"].click()
+        let security = app.toolbars.buttons["Security"]
+        XCTAssertTrue(security.waitForExistence(timeout: 5))
+        security.click()
+        let picker = app.popUpButtons["settings.autoLock"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        XCTAssertEqual(picker.value as? String, "5 minutes")
+        XCTAssertTrue(app.switches["settings.concealUsernames"].isHittable)
+        picker.click()
+        for choice in ["1 hour", "2 hours", "3 hours", "Never"] {
+            XCTAssertTrue(app.menuItems[choice].exists)
+        }
+        app.typeKey(.escape, modifierFlags: [])
+        app.toolbars.buttons["General"].click()
+    }
+
     func testUpdateChannelSettingsLight() {
         updateChannelSettings(appearance: "light")
     }
@@ -19,9 +103,9 @@ final class ToolbarHoverUITests: XCTestCase {
         app.launch()
         app.activate()
         defer { app.terminate() }
-        let settings = app.buttons["sidebar.settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 5))
-        settings.click()
+        app.menuBars.menuBarItems["KeeLocker"].click()
+        app.menuItems["Settings…"].click()
+        app.toolbars.buttons["General"].click()
         let picker = app.popUpButtons["settings.updateChannel"]
         XCTAssertTrue(picker.waitForExistence(timeout: 5))
         XCTAssertTrue(picker.isHittable)
@@ -74,6 +158,7 @@ final class ToolbarHoverUITests: XCTestCase {
                               "\(icon) must visibly respond to pointer hover")
         }
         settings.click()
+        app.toolbars.buttons["General"].click()
         XCTAssertTrue(app.switches["settings.automaticWebsiteIcons"].waitForExistence(timeout: 5))
 
         app.terminate()
@@ -532,6 +617,7 @@ final class ToolbarHoverUITests: XCTestCase {
         app.typeKey(.escape, modifierFlags: [])
         app.buttons["Cancel"].click()
         app.buttons["sidebar.settings"].click()
+        app.toolbars.buttons["General"].click()
         let automatic = app.switches["settings.automaticWebsiteIcons"]
         XCTAssertTrue(automatic.waitForExistence(timeout: 5))
         XCTAssertFalse(["1", "on"].contains(automatic.value as? String ?? ""))

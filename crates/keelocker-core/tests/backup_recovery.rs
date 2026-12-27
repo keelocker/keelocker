@@ -52,6 +52,18 @@ fn encrypted_password(title: &str) -> Vec<u8> {
     encrypted(title, DatabaseKey::new().with_password(PASSWORD))
 }
 
+#[test]
+fn paused_edit_saves_to_the_original_backup_namespace() {
+    let fixture = Fixture::new();
+    fixture.change("Paused edit");
+    let paused = fixture.vault.pause(Vec::new()).unwrap();
+    assert!(!fixture.namespace().exists());
+    let resumed = paused.resume(PASSWORD.into(), None).unwrap();
+    resumed.vault.save().unwrap();
+    assert!(fixture.namespace().is_dir());
+    assert!(fixture.original_record().is_original);
+}
+
 struct Fixture {
     _directory: tempfile::TempDir,
     base: PathBuf,

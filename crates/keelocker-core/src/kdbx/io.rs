@@ -153,15 +153,12 @@ pub(crate) struct SaveOutcome {
     pub directory_synced: bool,
 }
 
-// All serialization and validation finish before touching the destination.
-pub fn save(
+// Validate the exact encrypted bytes before either publishing or suspending.
+pub(crate) fn encode(
     db: &Database,
     key: &DatabaseKey,
-    path: &Path,
-    expected: Option<[u8; 32]>,
     prepared: Option<keepass::db::PreparedKdbx4Save>,
-    backup_root: Option<&Path>,
-) -> Result<SaveOutcome, CoreError> {
+) -> Result<Vec<u8>, CoreError> {
     // The upstream writer emits 4.1; retain cipher/KDF settings when upgrading older files.
     let mut normalized;
     let db = if db.config.version != DatabaseVersion::KDB4(1) {
@@ -190,6 +187,18 @@ pub fn save(
     if !super::roundtrip::equivalent(db, &reopened) {
         return Err(CoreError::UnsupportedDatabase);
     }
+    Ok(bytes)
+}
+
+pub fn save(
+    db: &Database,
+    key: &DatabaseKey,
+    path: &Path,
+    expected: Option<[u8; 32]>,
+    prepared: Option<keepass::db::PreparedKdbx4Save>,
+    backup_root: Option<&Path>,
+) -> Result<SaveOutcome, CoreError> {
+    let bytes = encode(db, key, prepared)?;
     let parent = path.parent().ok_or(CoreError::WriteFailed)?;
     let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|_| CoreError::WriteFailed)?;
     #[cfg(test)]
