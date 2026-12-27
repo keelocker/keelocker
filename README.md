@@ -59,7 +59,8 @@ hours or **Never**. Never disables only the idle timer. Sleep and screen lock
 have separate switches. Switching users always locks every vault. After
 restarting KeeLocker or your Mac, unlock again with your vault credentials.
 
-KeeLocker clears its last copied value after 30 seconds by default, on lock
+KeeLocker keeps copied values on the current Mac (not shared via Universal
+Clipboard) and clears its last copied value after 30 seconds by default, on lock
 and on quit, provided the clipboard hasn't changed. Security settings let
 you change the delay, skip clearing on lock or disable cleanup entirely.
 

@@ -335,13 +335,15 @@ The sheet explains that export requires a new filename.
 
 [ClipboardOwner](../KeeLocker/Data/macOS/ClipboardOwner.swift) owns the most
 recent value copied by KeeLocker through the pasteboard change count; it retains
-no copy of that value. When clipboard clearing is enabled, it clears that owned
-value on timeout or confirmed termination. The additional clear-on-lock
-preference covers both manual and automatic locks. Both default to enabled.
-Changing the timeout (default 30 seconds) invalidates the previous timer and
-recalculates the deadline from the original copy time. Recheck ownership
-and the preference when clearing. A cancelled Quit keeps the pending cleanup.
-Another application's clipboard write must survive all three events.
+no copy of that value. Copies and owned clears prepare the pasteboard with
+`currentHostOnly` so copied vault values stay on the current Mac and are not
+shared over Universal Clipboard. When clipboard clearing is enabled, it clears
+that owned value on timeout or confirmed termination. The additional
+clear-on-lock preference covers both manual and automatic locks. Both default to
+enabled. Changing the timeout (default 30 seconds) invalidates the previous
+timer and recalculates the deadline from the original copy time. Recheck
+ownership and the preference when clearing. A cancelled Quit keeps the pending
+cleanup. Another application's clipboard write must survive all three events.
 
 ## External changes and conflicts
 
