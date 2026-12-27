@@ -79,6 +79,7 @@ final class ToolbarHoverUITests: XCTestCase {
         let picker = app.popUpButtons["settings.autoLock"]
         XCTAssertTrue(picker.waitForExistence(timeout: 5))
         XCTAssertEqual(picker.value as? String, "5 minutes")
+        XCTAssertTrue(app.switches["settings.concealUsernames"].isHittable)
         picker.click()
         for choice in ["1 hour", "2 hours", "3 hours", "Never"] {
             XCTAssertTrue(app.menuItems[choice].exists)

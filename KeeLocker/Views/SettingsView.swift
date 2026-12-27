@@ -59,6 +59,11 @@ struct SettingsView: View {
                 Toggle("Clear clipboard on lock", isOn: $security.clearOnLock)
                     .disabled(!security.clearClipboard)
             }
+
+            Section("Privacy") {
+                Toggle("Conceal usernames in the item list", isOn: $concealUsernames)
+                    .accessibilityIdentifier("settings.concealUsernames")
+            }
         }
         .onChange(of: security.clearClipboard) { ClipboardOwner.shared.rescheduleCleanup() }
         .onChange(of: security.clipboardSeconds) { ClipboardOwner.shared.rescheduleCleanup() }
@@ -73,10 +78,6 @@ struct SettingsView: View {
                     }
                 }
                 .pickerStyle(.segmented)
-            }
-
-            Section("Privacy") {
-                Toggle("Conceal usernames in the item list", isOn: $concealUsernames)
             }
 
             Section {
