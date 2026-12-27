@@ -114,9 +114,11 @@ adapter performs these steps off the main actor.
    trip before releasing the database and key. Keep the canonical path, original
    hash, backup location and dirty flag. No files or backups are written.
 3. Authenticate the snapshot with the original password and key file or the
-   existing session Quick Unlock registration. Remove the temporary metadata
-   before exposing the session. Authenticate and decode the draft. Only a current,
-   accepted unlock consumes the snapshot. Failed or cancelled attempts retain it.
+   session Quick Unlock registration held at auto-lock, if it is still current.
+   Password resume skips enrollment so a newer registration for the file stays
+   usable. Remove the temporary metadata before exposing the session.
+   Authenticate and decode the draft. Only a current, accepted unlock consumes
+   the snapshot. Failed or cancelled attempts retain it.
    File monitoring and save conflict checks still use the last accepted source.
 
 If the writer cannot represent an unsaved model within the normal limits, the

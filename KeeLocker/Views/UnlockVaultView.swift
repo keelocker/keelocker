@@ -31,10 +31,9 @@ struct UnlockVaultView: View {
                 Button(keyFile?.lastPathComponent ?? "Choose Key File…") {
                     let panel = NSOpenPanel()
                     let session = store.sessionID
-                    VaultDialogs.track(panel)
                     panel.canChooseDirectories = false
                     panel.allowsMultipleSelection = false
-                    if panel.runModal() == .OK, session == store.sessionID { keyFile = panel.url }
+                    if VaultDialogs.run(panel) == .OK, session == store.sessionID { keyFile = panel.url }
                 }
                 if keyFile != nil { Button("Remove") { keyFile = nil } }
             }
@@ -46,7 +45,7 @@ struct UnlockVaultView: View {
                 }
                 .disabled(isUnlocking)
             }
-            if store.canEnableTouchID {
+            if store.canEnableTouchID, store.canQuickUnlock || !store.hasPausedChanges {
                 Text(store.canQuickUnlock
                      ? "After quitting or restarting, enter your master password again."
                      : "Touch ID will be enabled after unlocking and works until you quit KeeLocker.")

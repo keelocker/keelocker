@@ -1,12 +1,13 @@
 # Session Quick Unlock with Touch ID
 
 Enter the master credentials after launch, then use Touch ID after Lock until
-the process quits. Touch ID enrollment
-is automatic after a successful password unlock on supported hardware. Normal
-Lock clears the UI and Rust database/key. The biometric cache retains encrypted
+the process quits. On supported hardware, a successful password unlock from
+disk automatically enrolls Touch ID. Normal Lock clears the UI and Rust
+database/key. The biometric cache retains encrypted
 key material in RAM. [Automatic locking](architecture.md#automatic-locking) can
-also preserve pending edits. Touch ID must authenticate the in-memory KDBX
-and pass the same registration and canonical identity checks before resuming.
+also preserve pending edits. The registration held at auto-lock must still be
+current to authenticate the in-memory KDBX with Touch ID. Otherwise resume with
+the original password and key file. Password resume skips enrollment.
 After Quit, crash or restart, the master credentials are required again. There is
 no multi-day timer or persistent credential cache.
 
@@ -26,7 +27,7 @@ Touch ID is available only for persistent repositories on a Mac with both Touch
 ID and Secure Enclave. The demo does not enroll. Availability is checked when the
 unlock form appears, on app activation and before a biometric request. A lockout
 or unavailable sensor leaves the normal unlock path accessible. Biometrics are
-requested automatically only to enroll after successful password authentication.
+requested automatically only to enroll after unlocking from disk with a password.
 Subsequent Touch ID unlocks require pressing the button; cancellation does not
 retry automatically. Unavailable hardware skips enrollment without a Touch ID error.
 
@@ -89,8 +90,8 @@ Apple API references: [Secure Enclave key agreement](https://developer.apple.com
   Enrollment uses the opened snapshot's canonical path; the adapter retains it
   for later opens, so retargeting the original symlink cannot change the vault.
   A password resume can restore the original snapshot even if its canonical
-  path now points elsewhere. Skip enrollment in that case. Validate the opened
-  path before revoking any previous registration or exporting key material.
+  path now points elsewhere. Validate the opened path before revoking any
+  previous registration or exporting key material.
 - Each window has a unique request ID. Lock or switching a vault cancels only its
   request; invalidating a vault cache cancels all requests for that cached identity.
   Generation and cache-registration checks reject late results after every await.

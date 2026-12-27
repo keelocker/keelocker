@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-26 14:40'
-updated_date: '2026-12-27 07:53'
+updated_date: '2026-12-27 08:47'
 labels: []
 dependencies: []
 documentation:
@@ -50,6 +50,8 @@ The repeated native UI run passed for auto-lock with an unfinished tag, literal 
 Review follow-up: verify automatic lock edge cases and expand regression coverage.
 
 Add global security preferences for inactivity, sleep, screen lock and clipboard cleanup. User switching remains mandatory. Never disables only the idle deadline.
+
+PR review follow-up: tie paused Touch ID resume to the registration held at auto-lock and preserve newer registrations after a password resume. Cancel active native file panels on auto-lock, prevent nested alerts, and select the restored draft entry directly. The two-window Swift regression uses vault fixtures with different credentials.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

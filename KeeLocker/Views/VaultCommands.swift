@@ -29,20 +29,30 @@ enum VaultDialogs {
     private static weak var modalAlert: NSAlert?
     private static let panels = NSHashTable<NSSavePanel>.weakObjects()
 
-    static func track(_ panel: NSSavePanel) {
+    static func run(_ panel: NSSavePanel) -> NSApplication.ModalResponse {
         panels.add(panel)
+        defer { panels.remove(panel) }
+        return panel.runModal()
+    }
+
+    static func begin(_ panel: NSSavePanel, completion: @escaping (NSApplication.ModalResponse) -> Void) {
+        panels.add(panel)
+        panel.begin { response in
+            panels.remove(panel)
+            completion(response)
+        }
     }
 
     static func present(_ alert: NSAlert) -> NSApplication.ModalResponse {
         // Do not nest approvals or replace the alert owned by the outer run loop.
-        guard modalAlert == nil else { return .abort }
+        guard modalAlert == nil, panels.count == 0, NSApp?.modalWindow == nil else { return .abort }
         modalAlert = alert
         defer { modalAlert = nil }
         return alert.runModal()
     }
 
     static func dismissForAutoLock() {
-        for panel in panels.allObjects where panel.isVisible { panel.cancel(nil) }
+        for panel in panels.allObjects { panel.cancel(nil) }
         if let modalAlert, NSApp.modalWindow === modalAlert.window { NSApp.abortModal() }
     }
 
@@ -74,11 +84,10 @@ enum VaultDialogs {
     static func saveAs(_ store: VaultStore) {
         guard !store.isBusy, !store.hasDraft else { return }
         let panel = NSSavePanel()
-        track(panel)
         panel.allowedContentTypes = [UTType(filenameExtension: "kdbx") ?? .data]
         panel.nameFieldStringValue = (store.fileURL?.deletingPathExtension().lastPathComponent ?? "Vault") + " copy.kdbx"
         let session = store.sessionID
-        panel.begin { response in
+        begin(panel) { response in
             guard response == .OK, let url = panel.url, !store.hasDraft else { return }
             store.run(.saveAs(url), session: session)
         }
@@ -311,10 +320,9 @@ struct EntryFilesAndHistory: View {
     private func add() {
         let session = store.sessionID
         let panel = NSOpenPanel()
-        VaultDialogs.track(panel)
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard VaultDialogs.run(panel) == .OK, let url = panel.url else { return }
         guard !store.isLocked, store.sessionID == session, store.inspectedEntryID == id else { return }
         working = true
         importFailure = nil
@@ -337,10 +345,9 @@ struct EntryFilesAndHistory: View {
         guard !store.isLocked, !store.isBusy, !working, store.inspectedEntryID == id else { return }
         let session = store.sessionID
         let panel = NSSavePanel()
-        VaultDialogs.track(panel)
         panel.nameFieldStringValue = URL(fileURLWithPath: name).lastPathComponent
         panel.message = "Attachments are exported as plaintext. Choose a new filename; existing files are never replaced."
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard VaultDialogs.run(panel) == .OK, let url = panel.url else { return }
         guard !store.isLocked, !store.isBusy, store.sessionID == session,
               store.inspectedEntryID == id else { return }
         let vaultURL = store.fileURL

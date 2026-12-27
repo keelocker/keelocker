@@ -131,14 +131,13 @@ struct RootView: View {
     private func openVault() {
         guard VaultDialogs.mayLeave(store) else { return }
         let panel = NSOpenPanel()
-        VaultDialogs.track(panel)
         panel.allowedContentTypes = [UTType(filenameExtension: "kdbx") ?? .data]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
         panel.prompt = "Open Vault"
         let session = store.sessionID
-        panel.begin { response in
+        VaultDialogs.begin(panel) { response in
             guard response == .OK, let url = panel.url, store.sessionID == session,
                   VaultDialogs.mayLeave(store) else { return }
             store.openFile(url)

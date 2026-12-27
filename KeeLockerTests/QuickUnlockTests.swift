@@ -587,30 +587,56 @@ final class QuickUnlockTests: XCTestCase {
         store.lock()
     }
 
-    func testInterruptedEnrollmentAfterResumeKeepsTheEncryptedDraft() async throws {
-        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/interop.kdbx")
-        let storage = SyntheticKeyStorage()
-        let store = VaultStore(quickUnlock: SessionQuickUnlock(storage: storage))
-        store.openFile(fixture)
+    func testPausedDraftCannotUseOrReplaceNewCredentialsRegistration() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures")
+        let copy = directory.appendingPathComponent("vault.kdbx")
+        try FileManager.default.copyItem(at: fixtures.appendingPathComponent("interop.kdbx"), to: copy)
+        let service = SessionQuickUnlock(storage: SyntheticKeyStorage())
+        let store = VaultStore(quickUnlock: service)
+        store.openFile(copy)
         store.unlock(password: "fixture-password")
         await store.waitForUnlock()
+        let original = try XCTUnwrap(service.registration(for: copy))
         store.addItem()
-        store.editor.draft.item.title = "Unaccepted draft"
+        store.editor.draft.item.title = "Paused synthetic edit"
         store.autoLock()
-        await storage.suspendNextWrite()
-        store.unlock(password: "fixture-password")
-        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-        while !(await storage.writeIsWaiting()), ContinuousClock.now < deadline { await Task.yield() }
-        let waiting = await storage.writeIsWaiting()
-        XCTAssertTrue(waiting)
-        store.autoLock()
-        await storage.resumeWrite()
+        XCTAssertTrue(store.canQuickUnlock)
+
+        let matrix = fixtures.appendingPathComponent("Matrix")
+        let replacement = try Data(contentsOf: matrix.appendingPathComponent("xc-41-argon2id-chacha20-key.kdbx"))
+        try replacement.write(to: copy, options: .atomic)
+        let otherWindow = VaultStore(quickUnlock: service)
+        otherWindow.openFile(copy)
+        otherWindow.unlock(password: "fixture-password", keyFile: matrix.appendingPathComponent("test.key"))
+        await otherWindow.waitForUnlock()
+        XCTAssertEqual(otherWindow.state, .unlocked)
+        let current = try XCTUnwrap(service.registration(for: copy))
+        XCTAssertNotEqual(original, current)
+        otherWindow.lock()
+
+        store.refreshQuickUnlockAvailability()
+        XCTAssertFalse(store.canQuickUnlock)
+        store.unlockWithTouchID()
+        XCTAssertEqual(store.state, .locked)
+        await store.waitForUnlock()
         XCTAssertTrue(store.hasPausedChanges)
+        XCTAssertTrue(service.isCurrent(current))
+
         store.unlock(password: "fixture-password")
         await store.waitForUnlock()
-        XCTAssertEqual(store.editor.draft.item.title, "Unaccepted draft")
+        XCTAssertTrue(store.hasDraft)
+        XCTAssertEqual(store.editor.draft.item.title, "Paused synthetic edit")
         XCTAssertNil(store.selectedItemID)
+        XCTAssertTrue(service.isCurrent(current))
         store.lock()
+
+        otherWindow.unlockWithTouchID()
+        await otherWindow.waitForUnlock()
+        XCTAssertEqual(otherWindow.state, .unlocked)
+        otherWindow.lock()
     }
 
     func testAutoLockCancelsLateBiometricsWithoutLosingPausedDraft() async throws {

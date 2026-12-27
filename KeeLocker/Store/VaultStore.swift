@@ -365,7 +365,7 @@ final class VaultStore: ObservableObject {
     func lock() {
         guard !lockAfterOperation else { return }
         quickUnlock?.cancel(request: generation)
-        quickUnlockRegistration = nil
+        if !hasPausedChanges { quickUnlockRegistration = nil }
         generation = UUID()
         state = repository == nil ? .noVault : .locked
         pauseAutomaticIcons()
@@ -426,7 +426,14 @@ final class VaultStore: ObservableObject {
 
     func refreshQuickUnlockAvailability() {
         touchIDAvailable = quickUnlock?.isAvailable ?? false
-        canQuickUnlock = canEnableTouchID && quickUnlockURL.map { quickUnlock?.contains($0) == true } == true
+        canQuickUnlock = canEnableTouchID && availableQuickUnlockRegistration != nil
+    }
+
+    private var availableQuickUnlockRegistration: QuickUnlockRegistration? {
+        guard let url = quickUnlockURL, let registration = quickUnlock?.registration(for: url),
+              openedURL == nil || registration.matchesOpenedVault(openedURL),
+              !hasPausedChanges || registration == quickUnlockRegistration else { return nil }
+        return registration
     }
 
     func forgetQuickUnlock() {
@@ -455,13 +462,17 @@ final class VaultStore: ObservableObject {
         generation = request
         state = .unlocking
         quickUnlockFailure = nil
-        let attempt = repository.supportsQuickUnlock ? quickUnlockURL.flatMap { quickUnlock?.enrollmentAttempt(for: $0) } : nil
+        // A paused snapshot still uses the original credentials, even if a
+        // different key now opens the file at this path.
+        let resuming = hasPausedChanges
+        let attempt = !resuming && repository.supportsQuickUnlock
+            ? quickUnlockURL.flatMap { quickUnlock?.enrollmentAttempt(for: $0) } : nil
         unlockTask = Task { [weak self] in
             do {
                 let vault = try await repository.load(password: password, keyFile: keyFile)
                 guard !Task.isCancelled, let self, self.generation == request else { return }
                 let url = vault.fileURL ?? self.fileURL
-                var registration: QuickUnlockRegistration?
+                var registration = resuming ? self.quickUnlockRegistration : nil
                 if let quickUnlock = self.quickUnlock, let url, let attempt, quickUnlock.isAvailable {
                     do {
                         let enrollment = try quickUnlock.prepareEnrollment(for: url, request: request, attempt: attempt)
@@ -493,9 +504,8 @@ final class VaultStore: ObservableObject {
     func unlockWithTouchID() {
         refreshQuickUnlockAvailability()
         guard isLocked, !isBusy, state != .unlocking, canQuickUnlock,
-              let repository, let quickUnlock, let url = fileURL,
-              let registration = quickUnlock.registration(for: url),
-              openedURL == nil || registration.matchesOpenedVault(openedURL) else { return }
+              let repository, let quickUnlock,
+              let registration = availableQuickUnlockRegistration else { return }
         let request = UUID()
         generation = request
         state = .unlocking
@@ -837,7 +847,7 @@ final class VaultStore: ObservableObject {
             else { sidebarSelection = ordinaryGroups.first(where: { $0.id == old.id }).map(SidebarSelection.group) ?? .allItems }
         }
         if sidebarSelection == .recycleBin, !showsRecycleBin { sidebarSelection = .allItems }
-        if vault.resumedDraft?.isNew != true { reconcileSelection() }
+        if vault.resumedDraft == nil { reconcileSelection() }
         refreshIfNeeded()
         scheduleAutomaticIcons()
     }
