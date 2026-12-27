@@ -45,28 +45,141 @@ fn fixture(path: &Path) -> String {
 
 #[test]
 fn standard_field_protection_survives_both_read_projections() {
+    use keepass::db::{CustomDataItem, CustomDataValue};
+
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("protected.kdbx");
     let mut db = Database::new();
     db.config.kdf_config = KdfConfig::Aes { rounds: 10 };
-    db.root_mut().add_entry().edit(|entry| {
-        for name in ["Title", "UserName", "URL", "Notes"] {
-            entry.set_protected(name, "synthetic");
-        }
-    });
+    let protected_id = db
+        .root_mut()
+        .add_entry()
+        .edit(|entry| {
+            for (name, value) in [
+                ("Title", "synthetic-secret-title"),
+                ("UserName", "synthetic-secret-user"),
+                ("Password", "synthetic-secret-pass"),
+                ("URL", "https://secret.example.test/path"),
+                ("Notes", "synthetic-backup-code-42"),
+            ] {
+                entry.set_protected(name, value);
+            }
+            let icon_id = entry.set_icon_custom_new(vec![0x89, b'P', b'N', b'G']).id();
+            let icon_uuid = icon_id.to_string();
+            entry.custom_data.insert(
+                "KeeLocker.WebsiteIcon.Origin".into(),
+                CustomDataItem {
+                    value: Some(CustomDataValue::String(
+                        "https://secret.example.test/".into(),
+                    )),
+                    last_modification_time: None,
+                },
+            );
+            entry.custom_data.insert(
+                "KeeLocker.WebsiteIcon.UUID".into(),
+                CustomDataItem {
+                    value: Some(CustomDataValue::String(icon_uuid)),
+                    last_modification_time: None,
+                },
+            );
+        })
+        .id()
+        .to_string();
+    let plain_id = db
+        .root_mut()
+        .add_entry()
+        .edit(|entry| {
+            entry.set_unprotected("Title", "plain-title");
+            entry.set_unprotected("UserName", "plain-user");
+            entry.set_unprotected("Password", "plain-pass");
+            entry.set_unprotected("URL", "https://plain.example.test");
+            entry.set_unprotected("Notes", "plain-notes");
+        })
+        .id()
+        .to_string();
     db.save(&mut fs::File::create(&path).unwrap(), key())
         .unwrap();
+
     let vault = CoreVault::open(path.to_string_lossy().into(), PASSWORD.into(), None).unwrap();
-    let row = vault.snapshot().unwrap().entries.remove(0);
-    let detail = vault.entry(row.id.clone()).unwrap();
+    let entries = vault.snapshot().unwrap().entries;
+    let row = entries.iter().find(|e| e.id == protected_id).unwrap();
+    let plain_row = entries.iter().find(|e| e.id == plain_id).unwrap();
+    let detail = vault.entry(protected_id.clone()).unwrap();
+
     assert_eq!(
         row.protected_standard_fields,
-        ["Title", "UserName", "URL", "Notes"]
+        ["Title", "UserName", "Password", "URL", "Notes"]
     );
     assert_eq!(
         row.protected_standard_fields,
         detail.protected_standard_fields
     );
+    assert_eq!(row.title, "");
+    assert_eq!(row.username, "");
+    assert_eq!(row.password, "");
+    assert_eq!(row.url, "");
+    assert_eq!(row.notes, "");
+    assert_eq!(row.website_icon_origin, None);
+
+    assert_eq!(detail.title, "synthetic-secret-title");
+    assert_eq!(detail.username, "synthetic-secret-user");
+    assert_eq!(detail.password, "synthetic-secret-pass");
+    assert_eq!(detail.url, "https://secret.example.test/path");
+    assert_eq!(detail.notes, "synthetic-backup-code-42");
+    assert_eq!(
+        detail.website_icon_origin.as_deref(),
+        Some("https://secret.example.test/")
+    );
+
+    assert!(plain_row.protected_standard_fields.is_empty());
+    assert_eq!(plain_row.title, "plain-title");
+    assert_eq!(plain_row.username, "plain-user");
+    assert_eq!(plain_row.password, "");
+    assert_eq!(plain_row.url, "https://plain.example.test");
+    assert_eq!(plain_row.notes, "plain-notes");
+
+    vault
+        .update_entry(
+            protected_id.clone(),
+            keelocker_core::CoreEntryEdit {
+                title: "updated-secret-title".into(),
+                username: "updated-secret-user".into(),
+                password: "updated-secret-pass".into(),
+                url: "https://updated.example.test".into(),
+                notes: "updated-backup-code-99".into(),
+                tags: vec![],
+                custom_fields: vec![],
+                icon: None,
+            },
+        )
+        .unwrap();
+    vault.save().unwrap();
+    let reopened = CoreVault::open(path.to_string_lossy().into(), PASSWORD.into(), None).unwrap();
+    let reopened_row = reopened
+        .snapshot()
+        .unwrap()
+        .entries
+        .into_iter()
+        .find(|e| e.id == protected_id)
+        .unwrap();
+    assert_eq!(
+        reopened_row.protected_standard_fields,
+        ["Title", "UserName", "Password", "URL", "Notes"]
+    );
+    assert_eq!(reopened_row.title, "");
+    assert_eq!(reopened_row.username, "");
+    assert_eq!(reopened_row.password, "");
+    assert_eq!(reopened_row.url, "");
+    assert_eq!(reopened_row.notes, "");
+    let reopened_detail = reopened.entry(protected_id.clone()).unwrap();
+    assert_eq!(reopened_detail.notes, "updated-backup-code-99");
+    let history = reopened.history(protected_id).unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(
+        history[0].protected_standard_fields,
+        ["Title", "UserName", "Password", "URL", "Notes"]
+    );
+    assert_eq!(history[0].notes, "synthetic-backup-code-42");
 }
 
 fn assert_entry(entry: CoreEntry) {

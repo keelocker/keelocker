@@ -180,16 +180,16 @@ final class BrowserIntegration: ObservableObject {
             client.grants.removeAll()
             client.search = UUID()
             let matches: [BrowserMatch] = store.activeItems.lazy.filter {
-                !$0.protectedStandardFields.contains(.website) && BrowserOrigin.canonical($0.website) == origin
+                !$0.isStandardFieldProtected(.website) && BrowserOrigin.canonical($0.website) == origin
             }
                 .prefix(50).map { entry in
                     let selection = UUID()
                     client.grants[selection] = Grant(entryID: entry.id, session: store.sessionID,
                         revision: store.snapshotRevision, origin: origin, expires: .now.advanced(by: .seconds(30)))
                     return BrowserMatch(selection: selection,
-                        title: entry.protectedStandardFields.contains(.title) ? "Protected login" :
+                        title: entry.isStandardFieldProtected(.title) ? VaultItem.protectedTitlePlaceholder :
                             String(decoding: entry.title.utf8.prefix(80), as: UTF8.self),
-                        username: entry.protectedStandardFields.contains(.username) ? "" :
+                        username: entry.isStandardFieldProtected(.username) ? "" :
                             String(decoding: entry.username.utf8.prefix(80), as: UTF8.self))
                 }
             clients[key] = client
@@ -249,11 +249,12 @@ final class BrowserIntegration: ObservableObject {
     private var isConfirming = false
 
     private static func details(_ entry: VaultEntry, readStartedAt: Date) -> BrowserEntryDetails {
-        let protected = entry.protectedStandardFields
         var fields = [
-            BrowserEntryField(id: "username", name: "Username", value: entry.username, isSensitive: protected.contains(.username)),
+            BrowserEntryField(id: "username", name: "Username", value: entry.username,
+                              isSensitive: entry.isStandardFieldProtected(.username)),
             BrowserEntryField(id: "password", name: "Password", value: entry.password, isSensitive: true),
-            BrowserEntryField(id: "website", name: "Website", value: entry.website)
+            BrowserEntryField(id: "website", name: "Website", value: entry.website,
+                              isSensitive: entry.isStandardFieldProtected(.website))
         ]
         // KeePass stores the TOTP configuration in `otp`; expose the generated code, never that seed/URI.
         fields += entry.customFields.enumerated().compactMap { index, field in
@@ -270,9 +271,10 @@ final class BrowserIntegration: ObservableObject {
                                           isSensitive: true, expiresAt: expiry))
         }
         if !entry.notes.isEmpty {
-            fields.append(BrowserEntryField(id: "notes", name: "Notes", value: entry.notes, isSensitive: protected.contains(.notes)))
+            fields.append(BrowserEntryField(id: "notes", name: "Notes", value: entry.notes,
+                                          isSensitive: entry.isStandardFieldProtected(.notes)))
         }
-        if protected.contains(.title) {
+        if entry.isStandardFieldProtected(.title) {
             fields.append(BrowserEntryField(id: "title", name: "Title", value: entry.title, isSensitive: true))
         }
         if !entry.tags.isEmpty { fields.append(BrowserEntryField(id: "tags", name: "Tags", value: entry.tags.joined(separator: "; "))) }
@@ -286,7 +288,7 @@ final class BrowserIntegration: ObservableObject {
         if entry.historyCount > 0 {
             fields.append(BrowserEntryField(id: "history", name: "History", value: "\(entry.historyCount) versions", canCopy: false))
         }
-        return BrowserEntryDetails(title: protected.contains(.title) ? "Protected login" : entry.title, fields: fields)
+        return BrowserEntryDetails(title: entry.displayTitle, fields: fields)
     }
 
     private static func confirmConnection(browser: String, code: String, stores: [VaultStore]) -> VaultStore? {

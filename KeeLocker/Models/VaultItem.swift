@@ -104,8 +104,94 @@ struct OneTimePassword: Hashable, Sendable, Codable {
 }
 
 extension VaultItem {
+    static let protectedTitlePlaceholder = "Protected login"
+    static let secretMask = "••••••••••••••••••••"
+    static let compactSecretMask = "••••••••••"
+
+    func isStandardFieldProtected(_ field: StandardField) -> Bool {
+        field == .password || protectedStandardFields.contains(field)
+    }
+
+    func isStandardFieldRedacted(_ field: StandardField) -> Bool {
+        isRedacted && isStandardFieldProtected(field)
+    }
+
+    var displayTitle: String {
+        isStandardFieldProtected(.title) ? Self.protectedTitlePlaceholder : title
+    }
+
+    func displayedUsernameInList(concealUsernames: Bool) -> String {
+        if isStandardFieldProtected(.username) {
+            return (isRedacted || !username.isEmpty) ? Self.compactSecretMask : "No username"
+        }
+        guard !username.isEmpty else { return "No username" }
+        return concealUsernames ? Self.compactSecretMask : username
+    }
+
+    var searchableTextValues: [String] {
+        var values: [String] = []
+        if !isStandardFieldProtected(.title) { values.append(title) }
+        if !isStandardFieldProtected(.username) { values.append(username) }
+        if !isStandardFieldProtected(.website) { values.append(website) }
+        values.append(group.rawValue)
+        if !isStandardFieldProtected(.notes) { values.append(notes) }
+        values.append(contentsOf: tags)
+        values.append(contentsOf: customFields.filter { !$0.isSensitive }.map(\.value))
+        return values
+    }
+
+    func displayedValue(for field: StandardField, revealed: Bool) -> String {
+        let rawValue: String
+        let emptyLabel: String
+        switch field {
+        case .title:
+            rawValue = title
+            emptyLabel = "No title"
+        case .username:
+            rawValue = username
+            emptyLabel = "No username"
+        case .password:
+            rawValue = password
+            emptyLabel = "No password"
+        case .website:
+            rawValue = website
+            emptyLabel = ""
+        case .notes:
+            rawValue = notes
+            emptyLabel = ""
+        }
+        guard isStandardFieldProtected(field) else {
+            return rawValue.isEmpty ? emptyLabel : rawValue
+        }
+        guard !isRedacted else { return Self.secretMask }
+        if rawValue.isEmpty { return emptyLabel }
+        return revealed ? rawValue : Self.secretMask
+    }
+
+    func canRevealOrCopy(_ field: StandardField) -> Bool {
+        guard !isStandardFieldRedacted(field) else { return false }
+        switch field {
+        case .title: return !title.isEmpty
+        case .username: return !username.isEmpty
+        case .password: return !password.isEmpty
+        case .website: return !website.isEmpty
+        case .notes: return !notes.isEmpty
+        }
+    }
+
+    func displayedValue(for field: CustomField, revealed: Bool) -> String {
+        guard field.isSensitive else { return field.value }
+        guard !isRedacted else { return Self.secretMask }
+        if field.value.isEmpty { return "" }
+        return revealed ? field.value : Self.secretMask
+    }
+
+    func canRevealOrCopy(_ field: CustomField) -> Bool {
+        !(isRedacted && field.isSensitive) && !field.value.isEmpty
+    }
+
     var needsWebsiteIcon: Bool {
-        guard !isIconModified, !hasExplicitIcon else { return false }
+        guard !isIconModified, !hasExplicitIcon, !isStandardFieldProtected(.website) else { return false }
         if let websiteIconOrigin {
             guard let current = FaviconDownloader.origin(for: website) else { return false }
             return current != websiteIconOrigin

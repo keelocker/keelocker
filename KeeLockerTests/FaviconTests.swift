@@ -683,6 +683,35 @@ final class FaviconTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: copy), external)
         store.lock()
     }
+
+    func testAutomaticIconDownloadSkipsProtectedWebsite() async throws {
+        var protectedEntry = VaultItem(
+            title: "Protected URL",
+            username: "user",
+            password: "synthetic-password",
+            website: "https://secret-host.example.test",
+            notes: "",
+            tags: [],
+            group: .personal,
+            iconName: "key.fill",
+            iconColor: .indigo,
+            modifiedAt: .now
+        )
+        protectedEntry.icon = .builtIn(0)
+        protectedEntry.protectedStandardFields = [.website]
+
+        let loader = IconTestLoader(icon: VaultCustomIcon(id: UUID(), name: "Synthetic", data: try image()))
+        let store = VaultStore(websiteIconLoader: { try await loader.load($0) })
+        store.use(MemoryVaultRepository(items: [protectedEntry]))
+        store.unlock()
+        await store.waitForUnlock()
+        store.setAutomaticIconDownloads(true)
+        await store.waitForAutomaticIcons()
+
+        let requests = await loader.requests
+        XCTAssertTrue(requests.isEmpty, "Automatic favicon download must never contact a protected URL")
+        XCTAssertFalse(protectedEntry.needsWebsiteIcon)
+    }
 }
 
 private actor IconTestTransport {

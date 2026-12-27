@@ -122,23 +122,33 @@ pub fn entry_in_group(source: EntryRef<'_>, secrets: bool, group_id: String) -> 
     } else {
         None
     };
+    let protected_standard_fields: Vec<String> = STANDARD
+        .iter()
+        .filter(|&&key| source.fields.get(key).is_some_and(|v| v.is_protected()))
+        .map(|&key| key.to_owned())
+        .collect();
+    let standard = |key: &str| {
+        source
+            .fields
+            .get(key)
+            .filter(|v| secrets || !v.is_protected())
+            .map(|v| v.get().clone())
+            .unwrap_or_default()
+    };
+    let website_protected = source.fields.get("URL").is_some_and(|v| v.is_protected());
     CoreEntry {
         id: source.id().to_string(),
         group_id,
-        protected_standard_fields: STANDARD
-            .iter()
-            .filter(|&&key| source.fields.get(key).is_some_and(|v| v.is_protected()))
-            .map(|&key| key.to_owned())
-            .collect(),
-        title: source.get_title().unwrap_or_default().into(),
-        username: source.get_username().unwrap_or_default().into(),
+        protected_standard_fields,
+        title: standard("Title"),
+        username: standard("UserName"),
         password: if secrets {
             source.get_password().unwrap_or_default().into()
         } else {
             String::new()
         },
-        url: source.get_url().unwrap_or_default().into(),
-        notes: source.get("Notes").unwrap_or_default().into(),
+        url: standard("URL"),
+        notes: standard("Notes"),
         tags: source.tags.clone(),
         custom_fields,
         attachments: source
@@ -162,7 +172,11 @@ pub fn entry_in_group(source: EntryRef<'_>, secrets: bool, group_id: String) -> 
             Icon::BuiltIn(id) => CoreIcon::BuiltIn { id: *id as u64 },
             Icon::Custom(id) => CoreIcon::Custom { id: id.to_string() },
         }),
-        website_icon_origin: website_icon_origin(&source),
+        website_icon_origin: if secrets || !website_protected {
+            website_icon_origin(&source)
+        } else {
+            None
+        },
         has_explicit_icon: has_explicit_icon(&source),
     }
 }

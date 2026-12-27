@@ -1898,6 +1898,94 @@ final class KdbxIntegrationTests: XCTestCase {
         XCTAssertEqual(store.state, .unlocked)
     }
 
+    func testProtectedStandardFieldsAreExcludedFromSearchAndMaskedByUnifiedPolicy() {
+        var secretEntry = VaultItem(
+            title: "SecretBankTitle",
+            username: "secret.bank.user",
+            password: "secret-bank-password",
+            website: "https://secret-bank.example.test",
+            notes: "BACKUP-CODE-918273",
+            tags: ["public-tag"],
+            customFields: [
+                CustomField(name: "SecretPIN", value: "994411", isSensitive: true),
+                CustomField(name: "PublicHint", value: "visible-hint", isSensitive: false)
+            ],
+            group: .finance,
+            iconName: "key.fill",
+            iconColor: .indigo,
+            modifiedAt: .now
+        )
+        secretEntry.protectedStandardFields = [.title, .username, .website, .notes]
+        let plainEntry = VaultItem(
+            title: "Ordinary Service",
+            username: "ordinary.user",
+            password: "ordinary-password",
+            website: "https://ordinary.example.test",
+            notes: "ordinary note",
+            tags: ["ordinary"],
+            group: .personal,
+            iconName: "key.fill",
+            iconColor: .blue,
+            modifiedAt: .now
+        )
+
+        let store = VaultStore(items: [secretEntry, plainEntry])
+        for secretQuery in ["SecretBankTitle", "secret.bank.user", "secret-bank.example.test", "BACKUP-CODE-918273", "994411"] {
+            store.searchQuery = secretQuery
+            XCTAssertTrue(store.visibleItems.isEmpty, "Protected value must not match search query: \(secretQuery)")
+        }
+        for publicQuery in ["public-tag", "visible-hint", "Finance"] {
+            store.searchQuery = publicQuery
+            XCTAssertEqual(store.visibleItems.map(\.id), [secretEntry.id])
+        }
+        store.searchQuery = "ordinary note"
+        XCTAssertEqual(store.visibleItems.map(\.id), [plainEntry.id])
+
+        XCTAssertEqual(secretEntry.displayTitle, VaultItem.protectedTitlePlaceholder)
+        XCTAssertEqual(plainEntry.displayTitle, "Ordinary Service")
+        XCTAssertEqual(secretEntry.displayedUsernameInList(concealUsernames: false), VaultItem.compactSecretMask)
+        XCTAssertEqual(plainEntry.displayedUsernameInList(concealUsernames: false), "ordinary.user")
+        XCTAssertEqual(plainEntry.displayedUsernameInList(concealUsernames: true), VaultItem.compactSecretMask)
+
+        for field in [VaultItem.StandardField.title, .username, .password, .website, .notes] {
+            XCTAssertTrue(secretEntry.isStandardFieldProtected(field))
+            XCTAssertTrue(secretEntry.canRevealOrCopy(field))
+            XCTAssertEqual(secretEntry.displayedValue(for: field, revealed: false), VaultItem.secretMask)
+        }
+        XCTAssertEqual(secretEntry.displayedValue(for: .title, revealed: true), "SecretBankTitle")
+        XCTAssertEqual(secretEntry.displayedValue(for: .username, revealed: true), "secret.bank.user")
+        XCTAssertEqual(secretEntry.displayedValue(for: .password, revealed: true), "secret-bank-password")
+        XCTAssertEqual(secretEntry.displayedValue(for: .website, revealed: true), "https://secret-bank.example.test")
+        XCTAssertEqual(secretEntry.displayedValue(for: .notes, revealed: true), "BACKUP-CODE-918273")
+
+        XCTAssertTrue(plainEntry.isStandardFieldProtected(.password))
+        XCTAssertEqual(plainEntry.displayedValue(for: .password, revealed: false), VaultItem.secretMask)
+        XCTAssertEqual(plainEntry.displayedValue(for: .notes, revealed: false), "ordinary note")
+
+        let sensitiveCustom = secretEntry.customFields[0]
+        XCTAssertEqual(secretEntry.displayedValue(for: sensitiveCustom, revealed: false), VaultItem.secretMask)
+        XCTAssertEqual(secretEntry.displayedValue(for: sensitiveCustom, revealed: true), "994411")
+        XCTAssertTrue(secretEntry.canRevealOrCopy(sensitiveCustom))
+
+        var redactedSnapshot = secretEntry
+        redactedSnapshot.title = ""
+        redactedSnapshot.username = ""
+        redactedSnapshot.password = ""
+        redactedSnapshot.website = ""
+        redactedSnapshot.notes = ""
+        redactedSnapshot.customFields[0].value = ""
+        redactedSnapshot.isRedacted = true
+        XCTAssertEqual(redactedSnapshot.displayTitle, VaultItem.protectedTitlePlaceholder)
+        XCTAssertEqual(redactedSnapshot.displayedUsernameInList(concealUsernames: false), VaultItem.compactSecretMask)
+        for field in [VaultItem.StandardField.title, .username, .password, .website, .notes] {
+            XCTAssertTrue(redactedSnapshot.isStandardFieldRedacted(field))
+            XCTAssertFalse(redactedSnapshot.canRevealOrCopy(field))
+            XCTAssertEqual(redactedSnapshot.displayedValue(for: field, revealed: true), VaultItem.secretMask)
+        }
+        XCTAssertFalse(redactedSnapshot.canRevealOrCopy(redactedSnapshot.customFields[0]))
+        XCTAssertEqual(redactedSnapshot.displayedValue(for: redactedSnapshot.customFields[0], revealed: true), VaultItem.secretMask)
+    }
+
     func testAutosaveConflictKeepsEditInMemoryAndAllowsSaveAs() async throws {
         let suite = "KeeLockerTests.\(UUID().uuidString)"
         let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))

@@ -18,7 +18,7 @@ struct ItemDetailView: View {
     @Binding private var draft: ItemEditingDraft
     private var isEditing: Bool { isNew || (hasDraft && draft.item.id == item.id) }
     @State private var headerWidth: CGFloat = 0
-    @State private var showsPassword = false
+    @State private var revealedFields: Set<RevealableField> = []
     @State private var copiedValue: CopiedValue?
     @State private var copyFeedbackToken = UUID()
     @State private var showsIconPicker = false
@@ -61,10 +61,16 @@ struct ItemDetailView: View {
         isEditing ? draft.item : item
     }
 
-    private var displayedPassword: String {
-        guard !presentedItem.isRedacted else { return "••••••••••••••••••••" }
-        if presentedItem.password.isEmpty { return "No password" }
-        return showsPassword ? presentedItem.password : "••••••••••••••••••••"
+    private func isRevealed(_ field: RevealableField) -> Bool {
+        revealedFields.contains(field)
+    }
+
+    private func toggleReveal(_ field: RevealableField) {
+        if revealedFields.contains(field) {
+            revealedFields.remove(field)
+        } else {
+            revealedFields.insert(field)
+        }
     }
 
     var body: some View {
@@ -82,13 +88,16 @@ struct ItemDetailView: View {
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .background(KeeTheme.canvas)
-        .onAppear { if isNew { titleHasFocus = true } }
+        .onAppear { if isNew && !draft.item.isStandardFieldProtected(.title) { titleHasFocus = true } }
+        .onChange(of: item.id) {
+            revealedFields.removeAll()
+        }
         .onChange(of: item.oneTimePassword?.code) {
             if copiedValue == .oneTimePassword { copiedValue = nil }
         }
         .onDisappear {
             invalidateIconImport()
-            showsPassword = false
+            revealedFields.removeAll()
         }
         .fileImporter(isPresented: $importsIcon, allowedContentTypes: [.image]) { [token = iconImportToken] result in
             guard let token, iconImports.isCurrent(token),
@@ -177,12 +186,17 @@ struct ItemDetailView: View {
             VStack(alignment: .leading, spacing: 5) {
                 Group {
                     if isEditing {
-                        TextField("Title", text: $draft.item.title)
-                            .textFieldStyle(.plain)
-                            .lineLimit(1)
-                            .focused($titleHasFocus)
+                        if draft.item.isStandardFieldProtected(.title) {
+                            Text(VaultItem.protectedTitlePlaceholder)
+                                .lineLimit(2)
+                        } else {
+                            TextField("Title", text: $draft.item.title)
+                                .textFieldStyle(.plain)
+                                .lineLimit(1)
+                                .focused($titleHasFocus)
+                        }
                     } else {
-                        Text(presentedItem.title)
+                        Text(presentedItem.displayTitle)
                             .lineLimit(2)
                     }
                 }
@@ -238,7 +252,7 @@ struct ItemDetailView: View {
         } else {
             DetailActionButton(title: "Edit", iconName: "pencil", size: .header, precedesDivider: true) {
                 guard onBeginEditing?() ?? true else { return }
-                showsPassword = false
+                revealedFields.removeAll()
                 copiedValue = nil
                 draft = ItemEditingDraft(item)
                 hasDraft = true
@@ -260,11 +274,24 @@ struct ItemDetailView: View {
         VStack(alignment: .leading, spacing: 30) {
             DetailSection(title: "Sign-in") {
                 if isEditing {
+                    if draft.item.isStandardFieldProtected(.title) {
+                        EditableCredentialRow(
+                            label: "Title",
+                            iconName: "lock",
+                            text: $draft.item.title,
+                            prompt: "Title",
+                            isSecure: true,
+                            accessibilityID: "entry.title"
+                        )
+                        PanelDivider()
+                    }
                     EditableCredentialRow(
                         label: "Username",
                         iconName: "person",
                         text: $draft.item.username,
-                        prompt: "Username or email"
+                        prompt: "Username or email",
+                        isSecure: draft.item.isStandardFieldProtected(.username),
+                        accessibilityID: draft.item.isStandardFieldProtected(.username) ? "entry.username" : nil
                     )
                     PanelDivider()
                     EditableCredentialRow(
@@ -272,34 +299,95 @@ struct ItemDetailView: View {
                         iconName: "key",
                         text: $draft.item.password,
                         prompt: "Password",
-                        isSecure: true
+                        isSecure: true,
+                        isPasswordField: true,
+                        accessibilityID: "entry.password"
                     )
                     PanelDivider()
                     EditableCredentialRow(
                         label: "Website",
                         iconName: "globe",
                         text: $draft.item.website,
-                        prompt: "https://example.com"
+                        prompt: "https://example.com",
+                        isSecure: draft.item.isStandardFieldProtected(.website),
+                        accessibilityID: draft.item.isStandardFieldProtected(.website) ? "entry.website" : nil
                     )
                 } else {
+                    if presentedItem.isStandardFieldProtected(.title) {
+                        let showsTitle = isRevealed(.standard(.title))
+                        let canAccessTitle = presentedItem.canRevealOrCopy(.title)
+                        let copyTitle = { copy(presentedItem.title, as: .title) }
+                        CredentialRow(
+                            label: "Title",
+                            iconName: "lock",
+                            value: presentedItem.displayedValue(for: .title, revealed: showsTitle),
+                            usesMonospacedFont: presentedItem.isStandardFieldRedacted(.title)
+                                || (!presentedItem.title.isEmpty && !showsTitle),
+                            isPrivacySensitive: true,
+                            onActivate: copyTitle
+                        ) {
+                            HStack(spacing: 0) {
+                                DetailActionButton(
+                                    title: showsTitle ? "Hide title" : "Show title",
+                                    iconName: showsTitle ? "eye.slash" : "eye",
+                                    precedesDivider: true
+                                ) {
+                                    toggleReveal(.standard(.title))
+                                }
+                                CopyButton(title: "Copy title", copied: copiedValue == .title, action: copyTitle)
+                            }
+                            .modifier(DetailActionOutline())
+                        }
+                        .disabled(!canAccessTitle)
+                        PanelDivider()
+                    }
                     let copyUsername = { copy(presentedItem.username, as: .username) }
                     let copyPassword = { copy(presentedItem.password, as: .password) }
-                    CredentialRow(
-                        label: "Username",
-                        iconName: "person",
-                        value: presentedItem.username.isEmpty ? "No username" : presentedItem.username,
-                        onActivate: copyUsername
-                    ) {
-                        CopyButton(title: "Copy username", copied: copiedValue == .username, action: copyUsername)
+                    if presentedItem.isStandardFieldProtected(.username) {
+                        let showsUsername = isRevealed(.standard(.username))
+                        let canAccessUsername = presentedItem.canRevealOrCopy(.username)
+                        CredentialRow(
+                            label: "Username",
+                            iconName: "person",
+                            value: presentedItem.displayedValue(for: .username, revealed: showsUsername),
+                            usesMonospacedFont: presentedItem.isStandardFieldRedacted(.username)
+                                || (!presentedItem.username.isEmpty && !showsUsername),
+                            isPrivacySensitive: true,
+                            onActivate: copyUsername
+                        ) {
+                            HStack(spacing: 0) {
+                                DetailActionButton(
+                                    title: showsUsername ? "Hide username" : "Show username",
+                                    iconName: showsUsername ? "eye.slash" : "eye",
+                                    precedesDivider: true
+                                ) {
+                                    toggleReveal(.standard(.username))
+                                }
+                                CopyButton(title: "Copy username", copied: copiedValue == .username, action: copyUsername)
+                            }
                             .modifier(DetailActionOutline())
+                        }
+                        .disabled(!canAccessUsername)
+                    } else {
+                        CredentialRow(
+                            label: "Username",
+                            iconName: "person",
+                            value: presentedItem.displayedValue(for: .username, revealed: true),
+                            onActivate: copyUsername
+                        ) {
+                            CopyButton(title: "Copy username", copied: copiedValue == .username, action: copyUsername)
+                                .modifier(DetailActionOutline())
+                        }
+                        .disabled(!presentedItem.canRevealOrCopy(.username))
                     }
-                    .disabled(presentedItem.username.isEmpty)
                     PanelDivider()
+                    let showsPassword = isRevealed(.standard(.password))
                     CredentialRow(
                         label: "Password",
                         iconName: "key",
-                        value: displayedPassword,
+                        value: presentedItem.displayedValue(for: .password, revealed: showsPassword),
                         usesMonospacedFont: !presentedItem.password.isEmpty || presentedItem.isRedacted,
+                        isPrivacySensitive: true,
                         onActivate: copyPassword
                     ) {
                         HStack(spacing: 0) {
@@ -308,24 +396,60 @@ struct ItemDetailView: View {
                                 iconName: showsPassword ? "eye.slash" : "eye",
                                 precedesDivider: true
                             ) {
-                                showsPassword.toggle()
+                                toggleReveal(.standard(.password))
                             }
                             CopyButton(title: "Copy password", copied: copiedValue == .password, action: copyPassword)
                         }
                         .modifier(DetailActionOutline())
                     }
-                    .disabled(presentedItem.isRedacted || presentedItem.password.isEmpty)
+                    .disabled(!presentedItem.canRevealOrCopy(.password))
                     PanelDivider()
-                    CredentialRow(
-                        label: "Website",
-                        iconName: "globe",
-                        value: presentedItem.website,
-                        onActivate: openWebsite
-                    ) {
-                        DetailActionButton(title: "Open website", iconName: "arrow.up.right", action: openWebsite)
+                    if presentedItem.isStandardFieldProtected(.website) {
+                        let showsWebsite = isRevealed(.standard(.website))
+                        let canAccessWebsite = presentedItem.canRevealOrCopy(.website)
+                        let copyWebsite = { copy(presentedItem.website, as: .website) }
+                        CredentialRow(
+                            label: "Website",
+                            iconName: "globe",
+                            value: presentedItem.displayedValue(for: .website, revealed: showsWebsite),
+                            usesMonospacedFont: presentedItem.isStandardFieldRedacted(.website)
+                                || (!presentedItem.website.isEmpty && !showsWebsite),
+                            isPrivacySensitive: true,
+                            onActivate: canAccessWebsite ? copyWebsite : nil
+                        ) {
+                            HStack(spacing: 0) {
+                                DetailActionButton(
+                                    title: showsWebsite ? "Hide website" : "Show website",
+                                    iconName: showsWebsite ? "eye.slash" : "eye",
+                                    precedesDivider: true
+                                ) {
+                                    toggleReveal(.standard(.website))
+                                }
+                                .disabled(!canAccessWebsite)
+                                CopyButton(
+                                    title: "Copy website",
+                                    copied: copiedValue == .website,
+                                    precedesDivider: true,
+                                    action: copyWebsite
+                                )
+                                .disabled(!canAccessWebsite)
+                                DetailActionButton(title: "Open website", iconName: "arrow.up.right", action: openWebsite)
+                                    .disabled(presentedItem.isStandardFieldRedacted(.website) || presentedItem.websiteURL == nil)
+                            }
                             .modifier(DetailActionOutline())
+                        }
+                    } else {
+                        CredentialRow(
+                            label: "Website",
+                            iconName: "globe",
+                            value: presentedItem.website,
+                            onActivate: openWebsite
+                        ) {
+                            DetailActionButton(title: "Open website", iconName: "arrow.up.right", action: openWebsite)
+                                .modifier(DetailActionOutline())
+                        }
+                        .disabled(presentedItem.websiteURL == nil)
                     }
-                    .disabled(presentedItem.websiteURL == nil)
                 }
             }
 
@@ -359,17 +483,36 @@ struct ItemDetailView: View {
             } else if !presentedItem.customFields.isEmpty {
                 DetailSection(title: "Custom fields") {
                     ForEach(Array(presentedItem.customFields.enumerated()), id: \.element.id) { index, field in
+                        let isFieldRevealed = isRevealed(.custom(field.id))
+                        let canAccessField = presentedItem.canRevealOrCopy(field)
+                        let copyField = { copy(field.value, as: .customField(field.id)) }
                         CredentialRow(
                             label: field.name,
                             iconName: field.isSensitive ? "lock" : "textformat",
-                            value: field.isSensitive ? "••••••••••••" : field.value,
+                            value: presentedItem.displayedValue(for: field, revealed: isFieldRevealed),
                             usesMonospacedFont: field.isSensitive
+                                && ((presentedItem.isRedacted && field.isSensitive) || (!field.value.isEmpty && !isFieldRevealed)),
+                            isPrivacySensitive: field.isSensitive,
+                            onActivate: field.isSensitive && canAccessField ? copyField : nil
                         ) {
-                            CopyButton(title: "Copy \(field.name)", copied: copiedValue == .customField(field.id)) {
-                                copy(field.value, as: .customField(field.id))
+                            if field.isSensitive {
+                                HStack(spacing: 0) {
+                                    DetailActionButton(
+                                        title: isFieldRevealed ? "Hide \(field.name)" : "Show \(field.name)",
+                                        iconName: isFieldRevealed ? "eye.slash" : "eye",
+                                        precedesDivider: true
+                                    ) {
+                                        toggleReveal(.custom(field.id))
+                                    }
+                                    CopyButton(title: "Copy \(field.name)", copied: copiedValue == .customField(field.id), action: copyField)
+                                }
+                                .disabled(!canAccessField)
+                                .modifier(DetailActionOutline())
+                            } else {
+                                CopyButton(title: "Copy \(field.name)", copied: copiedValue == .customField(field.id), action: copyField)
+                                    .disabled(!canAccessField)
+                                    .modifier(DetailActionOutline())
                             }
-                            .disabled(field.value.isEmpty)
-                            .modifier(DetailActionOutline())
                         }
 
                         if index < presentedItem.customFields.count - 1 {
@@ -382,11 +525,54 @@ struct ItemDetailView: View {
             VStack(alignment: .leading, spacing: 18) {
                 if isEditing {
                     DetailSection(title: "Notes") {
-                        TextEditor(text: $draft.item.notes)
-                            .font(.body)
-                            .scrollContentBackground(.hidden)
-                            .frame(minHeight: 88)
-                            .padding(12)
+                        if draft.item.isStandardFieldProtected(.notes) {
+                            EditableProtectedNotes(text: $draft.item.notes)
+                        } else {
+                            TextEditor(text: $draft.item.notes)
+                                .font(.body)
+                                .scrollContentBackground(.hidden)
+                                .frame(minHeight: 88)
+                                .padding(12)
+                        }
+                    }
+                } else if presentedItem.isStandardFieldProtected(.notes) {
+                    if presentedItem.isStandardFieldRedacted(.notes) || !presentedItem.notes.isEmpty {
+                        let showsNotes = isRevealed(.standard(.notes))
+                        let canAccessNotes = presentedItem.canRevealOrCopy(.notes)
+                        let copyNotes = { copy(presentedItem.notes, as: .notes) }
+                        DetailSection(title: "Notes") {
+                            HStack(alignment: showsNotes && canAccessNotes ? .top : .center, spacing: 12) {
+                                Image(systemName: "lock")
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 20)
+                                    .padding(.top, showsNotes && canAccessNotes ? 3 : 0)
+
+                                Text(presentedItem.displayedValue(for: .notes, revealed: showsNotes))
+                                    .font(showsNotes && canAccessNotes ? .body : .system(.body, design: .monospaced))
+                                    .foregroundStyle(.primary.opacity(0.86))
+                                    .textSelection(.enabled)
+                                    .privacySensitive()
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                                HStack(spacing: 0) {
+                                    DetailActionButton(
+                                        title: showsNotes ? "Hide notes" : "Show notes",
+                                        iconName: showsNotes ? "eye.slash" : "eye",
+                                        precedesDivider: true
+                                    ) {
+                                        toggleReveal(.standard(.notes))
+                                    }
+                                    CopyButton(title: "Copy notes", copied: copiedValue == .notes, action: copyNotes)
+                                }
+                                .disabled(!canAccessNotes)
+                                .modifier(DetailActionOutline())
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 14)
+                            .frame(minHeight: 62)
+                        }
                     }
                 } else if !presentedItem.notes.isEmpty {
                     VStack(alignment: .leading, spacing: 9) {
@@ -531,7 +717,7 @@ struct ItemDetailView: View {
     }
 
     private func openWebsite() {
-        guard let url = presentedItem.websiteURL else { return }
+        guard !presentedItem.isStandardFieldRedacted(.website), let url = presentedItem.websiteURL else { return }
         NSWorkspace.shared.open(url)
     }
 
@@ -569,9 +755,17 @@ struct ItemDetailView: View {
     }
 }
 
+private enum RevealableField: Hashable {
+    case standard(VaultItem.StandardField)
+    case custom(UUID)
+}
+
 private enum CopiedValue: Equatable {
+    case title
     case username
     case password
+    case website
+    case notes
     case oneTimePassword
     case customField(UUID)
 }
@@ -617,6 +811,7 @@ private struct CredentialRow<Trailing: View>: View {
     let iconName: String
     let value: String
     var usesMonospacedFont = false
+    var isPrivacySensitive = false
     var onActivate: (() -> Void)? = nil
     @ViewBuilder let trailing: () -> Trailing
 
@@ -649,6 +844,7 @@ private struct CredentialRow<Trailing: View>: View {
                 Text(value)
                     .font(usesMonospacedFont ? .system(.body, design: .monospaced) : .body)
                     .foregroundStyle(value.isEmpty ? Color.secondary : Color.primary)
+                    .privacySensitive(isPrivacySensitive)
                     .lineLimit(2)
             }
 
@@ -664,10 +860,13 @@ private struct EditableCredentialRow: View {
     @Binding var text: String
     let prompt: String
     var isSecure = false
-    @FocusState private var passwordFocused: Bool
+    var isPasswordField = false
+    var accessibilityID: String? = nil
+    @FocusState private var isFocused: Bool
     @Environment(\.controlActiveState) private var activity
 
     var body: some View {
+        let visible = !isSecure || (isFocused && activity == .key)
         HStack(spacing: 12) {
             Image(systemName: iconName)
                 .font(.system(size: 14, weight: .medium))
@@ -681,14 +880,12 @@ private struct EditableCredentialRow: View {
                 Group {
                     if isSecure {
                         // Keep one field editor across focus changes. The mask never enters the draft.
-                        let visible = passwordFocused && activity == .key
-                        let placeholder = !visible && !text.isEmpty ? "••••••••••••••••••••" : prompt
-                        let editor = TextField(prompt, text: visible ? $text : .constant(""), prompt: Text(placeholder))
-                            .focused($passwordFocused)
-                            .textContentType(.password)
+                        let placeholder = !visible && !text.isEmpty ? VaultItem.secretMask : prompt
+                        let base = TextField(prompt, text: visible ? $text : .constant(""), prompt: Text(placeholder))
+                            .focused($isFocused)
                             .autocorrectionDisabled()
                             .privacySensitive()
-                            .accessibilityIdentifier("entry.password")
+                            .accessibilityLabel(label)
                             .onKeyPress(.space, phases: [.down, .repeat]) { key in
                                 // Bypass macOS double-space substitution only for literal spaces.
                                 guard visible, key.modifiers.isDisjoint(with: [.command, .control, .option]),
@@ -698,12 +895,26 @@ private struct EditableCredentialRow: View {
                                 return .handled
                             }
                             .onChange(of: activity) { _, state in
-                                if state != .key { passwordFocused = false }
+                                if state != .key { isFocused = false }
                             }
+                        let identified = Group {
+                            if let accessibilityID {
+                                base.accessibilityIdentifier(accessibilityID)
+                            } else {
+                                base
+                            }
+                        }
+                        let typed = Group {
+                            if isPasswordField {
+                                identified.textContentType(.password)
+                            } else {
+                                identified
+                            }
+                        }
                         if #available(macOS 15, *) {
-                            editor.writingToolsBehavior(.disabled)
+                            typed.writingToolsBehavior(.disabled)
                         } else {
-                            editor
+                            typed
                         }
                     } else {
                         TextField(prompt, text: $text)
@@ -711,11 +922,78 @@ private struct EditableCredentialRow: View {
                     }
                 }
                 .textFieldStyle(.plain)
-                .font(isSecure ? .system(.body, design: .monospaced) : .body)
+                .font((isPasswordField || (!visible && !text.isEmpty)) ? .system(.body, design: .monospaced) : .body)
             }
         }
         .padding(.horizontal, 14)
         .frame(minHeight: 62)
+    }
+}
+
+private struct EditableProtectedNotes: View {
+    @Binding var text: String
+    @State private var isRevealed = false
+    @FocusState private var isFocused: Bool
+    @Environment(\.controlActiveState) private var activity
+
+    private var showsPlaintext: Bool {
+        isRevealed && activity == .key
+    }
+
+    var body: some View {
+        Group {
+            if showsPlaintext {
+                let editor = TextEditor(text: $text)
+                    .font(.body)
+                    .scrollContentBackground(.hidden)
+                    .autocorrectionDisabled()
+                    .privacySensitive()
+                    .focused($isFocused)
+                    .accessibilityLabel("Notes")
+                    .accessibilityIdentifier("entry.notes")
+                    .frame(minHeight: 88)
+                    .padding(12)
+                    .onAppear { isFocused = true }
+                    .onChange(of: isFocused) { _, focused in
+                        if !focused { isRevealed = false }
+                    }
+                if #available(macOS 15, *) {
+                    editor.writingToolsBehavior(.disabled)
+                } else {
+                    editor
+                }
+            } else {
+                Button {
+                    isRevealed = true
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "lock")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 20)
+                        Text(text.isEmpty ? "Notes" : VaultItem.secretMask)
+                            .font(text.isEmpty ? .body : .system(.body, design: .monospaced))
+                            .foregroundStyle(text.isEmpty ? Color.secondary : Color.primary)
+                        Spacer(minLength: 8)
+                        Text(text.isEmpty ? "Click to add" : "Click to edit")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Edit protected notes")
+                .accessibilityIdentifier("entry.notes")
+            }
+        }
+        .onChange(of: activity) { _, state in
+            if state != .key {
+                isFocused = false
+                isRevealed = false
+            }
+        }
     }
 }
 
@@ -735,12 +1013,14 @@ private struct PanelDivider: View {
 private struct CopyButton: View {
     let title: String
     let copied: Bool
+    var precedesDivider = false
     let action: () -> Void
 
     var body: some View {
         DetailActionButton(
             title: title,
             iconName: copied ? "checkmark" : "doc.on.doc",
+            precedesDivider: precedesDivider,
             tint: copied ? KeeTheme.positive : nil,
             action: action
         )
