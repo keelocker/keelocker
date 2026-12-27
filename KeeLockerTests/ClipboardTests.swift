@@ -136,6 +136,40 @@ final class ClipboardTests: XCTestCase {
         fixture.clock.run(0)
         XCTAssertNil(fixture.pasteboard.string(forType: .string))
     }
+
+    func testCopyAndCleanupRestrictPasteboardToCurrentHostOnly() async {
+        let pasteboard = NSPasteboard(name: .init("KeeLockerTests.Clipboard.\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        let recorded = RecordingPasteboard(underlying: pasteboard)
+        let policy = SecuritySettings()
+        let clock = SyntheticClipboardClock()
+        let owner = ClipboardOwner(pasteboard: recorded, settings: policy, now: { clock.now },
+                                   scheduleCleanup: { delay, cleanup in clock.schedule(delay, cleanup) })
+
+        XCTAssertTrue(owner.copy("synthetic-password"))
+        XCTAssertEqual(pasteboard.string(forType: .string), "synthetic-password")
+        XCTAssertEqual(recorded.preparedOptions, [.currentHostOnly])
+
+        XCTAssertFalse(owner.copy(""))
+        XCTAssertEqual(recorded.preparedOptions, [.currentHostOnly])
+
+        clock.run(0)
+        XCTAssertNil(pasteboard.string(forType: .string))
+        XCTAssertEqual(recorded.preparedOptions, [.currentHostOnly, .currentHostOnly])
+
+        XCTAssertTrue(owner.copy("synthetic-otp"))
+        XCTAssertEqual(recorded.preparedOptions, [.currentHostOnly, .currentHostOnly, .currentHostOnly])
+        owner.clearForLock()
+        XCTAssertNil(pasteboard.string(forType: .string))
+        XCTAssertEqual(recorded.preparedOptions, [.currentHostOnly, .currentHostOnly, .currentHostOnly, .currentHostOnly])
+
+        XCTAssertTrue(owner.copy("synthetic-external-check"))
+        pasteboard.clearContents()
+        XCTAssertTrue(pasteboard.setString("external-value", forType: .string))
+        owner.clearOwnedValue()
+        XCTAssertEqual(pasteboard.string(forType: .string), "external-value")
+        XCTAssertEqual(recorded.preparedOptions.count, 5)
+    }
 }
 
 final class ItemEditingDraftTests: XCTestCase {
@@ -235,6 +269,28 @@ private final class SyntheticClipboard {
         let clock = clock
         owner = ClipboardOwner(pasteboard: pasteboard, settings: policy, now: { clock.now },
                                scheduleCleanup: { delay, cleanup in clock.schedule(delay, cleanup) })
+    }
+}
+
+private final class RecordingPasteboard: ClipboardPasteboard {
+    let underlying: NSPasteboard
+    private(set) var preparedOptions: [NSPasteboard.ContentsOptions] = []
+
+    init(underlying: NSPasteboard) {
+        self.underlying = underlying
+    }
+
+    var changeCount: Int { underlying.changeCount }
+
+    @discardableResult
+    func prepareForNewContents(with options: NSPasteboard.ContentsOptions) -> Int {
+        preparedOptions.append(options)
+        return underlying.prepareForNewContents(with: options)
+    }
+
+    @discardableResult
+    func setString(_ string: String, forType dataType: NSPasteboard.PasteboardType) -> Bool {
+        underlying.setString(string, forType: dataType)
     }
 }
 
