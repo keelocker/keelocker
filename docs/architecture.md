@@ -166,10 +166,18 @@ completion even if cancellation happened outside the native operation.
 
 ## Drafts, mutations and persistence errors
 
+Add Attachment checks names on the inspected entry, which may differ from
+the selected row. Replace requires explicit confirmation and uses the stored
+spelling of the name because the core matches UTF-8 bytes. Keep Both suggests
+a free name and retries invalid or occupied names. Cancel exits before file
+reading, history creation or autosave. Check the original session, inspection,
+selection and snapshot after native dialogs and asynchronous reads. The store
+rejects an unconfirmed overwrite before the normal mutation and save path.
+
 Attachment import opens a regular-file descriptor off the main actor and reads
 incrementally with a 64 MiB bound, including a growth check beyond the limit.
 Reject oversized or special files before passing bytes across the repository
-boundary. Session and inspection guards still discard obsolete import results.
+boundary.
 
 `VaultStore.addItem` creates an application draft in the selected group (or database root), preserving the sidebar scope. It does not call the repository. Cancel restores the prior selection and leaves the file untouched. A draft created from Favorites starts starred.
 

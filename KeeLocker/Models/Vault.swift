@@ -108,7 +108,7 @@ enum VaultCommand: Sendable {
     case save
     case reload
     case saveAs(URL)
-    case putAttachment(UUID, String, Data)
+    case putAttachment(UUID, String, Data, replacing: Bool = false)
     case deleteAttachment(UUID, String)
 }
 

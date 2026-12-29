@@ -13,7 +13,14 @@ final class VaultEditor {
 final class VaultStore: ObservableObject {
     @Published private(set) var items: [VaultItem] = []
     private(set) var tagSummaries: [VaultTagSummary] = []
-    @Published var selectedItemID: VaultItem.ID? { didSet { if oldValue != selectedItemID { loadSelection() } } }
+    @Published var selectedItemID: VaultItem.ID? {
+        didSet {
+            if oldValue != selectedItemID {
+                inspectionRevision = UUID()
+                loadSelection()
+            }
+        }
+    }
     @Published private(set) var selectedEntry: VaultEntry?
     @Published private(set) var newItemDraft: VaultEntry?
     private(set) var editor = VaultEditor()
@@ -45,8 +52,10 @@ final class VaultStore: ObservableObject {
             else { refreshIfNeeded(); scheduleAutomaticIcons() }
         }
     }
+    private(set) var inspectionRevision = UUID()
     @Published var inspectedEntryID: UUID? {
         didSet {
+            if oldValue != inspectedEntryID { inspectionRevision = UUID() }
             if inspectedEntryID != nil { pauseAutomaticIcons() }
             else { refreshIfNeeded(); scheduleAutomaticIcons() }
         }
@@ -664,7 +673,12 @@ final class VaultStore: ObservableObject {
             return capabilities.canEdit && writableGroup(id)
         case .moveGroup(let id, let destination):
             return capabilities.canEdit && writableGroup(id) && writableGroup(destination)
-        case .putAttachment(let id, _, _), .deleteAttachment(let id, _):
+        case .putAttachment(let id, let name, _, let replacing):
+            guard canEditEntry(id: id), let entry = items.first(where: { $0.id == id }) else { return false }
+            // Rust keys are byte-exact, while Swift also equates canonical Unicode spellings.
+            if replacing { return entry.attachments.contains { $0.name.utf8.elementsEqual(name.utf8) } }
+            return !entry.attachments.contains { $0.name == name }
+        case .deleteAttachment(let id, _):
             return canEditEntry(id: id)
         case .save, .saveAs, .reload:
             return true

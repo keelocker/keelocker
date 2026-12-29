@@ -208,6 +208,145 @@ final class VaultStoreTests: XCTestCase {
         XCTAssertNil(store.newItemDraft)
     }
 
+    func testAttachmentConflictCancelKeepBothAndReplaceAcrossReopen() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let copy = directory.appendingPathComponent("synthetic.kdbx")
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/review-attachments.kdbx")
+        try FileManager.default.copyItem(at: fixture, to: copy)
+        let file = directory.appendingPathComponent("a.bin")
+        let bytes = Data([1, 2, 3])
+        try bytes.write(to: file)
+        let store = VaultStore(backupDirectory: directory.appendingPathComponent("backups"))
+        store.openFile(copy)
+        store.unlock(password: "fixture-password")
+        await store.waitForUnlock()
+        defer { store.lock() }
+        let entry = try XCTUnwrap(store.items.first { $0.title == "A" })
+        let id = entry.id
+        store.inspectedEntryID = id
+        let initial = store.snapshotRevision
+        let request = AttachmentImport(store: store, id: id)
+        for response in [NSApplication.ModalResponse.alertSecondButtonReturn, .abort, .alertFirstButtonReturn] {
+            XCTAssertNil(request.resolve(file.lastPathComponent) { alert in
+                alert.accessoryView == nil ? response : .alertSecondButtonReturn
+            })
+        }
+        XCTAssertEqual(store.snapshotRevision, initial)
+        XCTAssertEqual(try Data(contentsOf: copy), try Data(contentsOf: fixture))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted(), ["a.bin", "synthetic.kdbx"])
+
+        var attempts = ["  ", "a.bin", "b.bin", "copy.bin"]
+        let both = try XCTUnwrap(request.resolve(file.lastPathComponent) { alert in
+            if let field = alert.accessoryView as? NSTextField {
+                guard !attempts.isEmpty else { XCTFail("Unexpected prompt"); return .abort }
+                if attempts.count == 4 { XCTAssertEqual(field.stringValue, "a 2.bin") }
+                field.stringValue = attempts.removeFirst()
+            }
+            return .alertFirstButtonReturn
+        })
+        XCTAssertTrue(attempts.isEmpty)
+        try await request.perform(file, as: both)
+        XCTAssertNil(store.operationFailure)
+        let original = try await store.attachment(id, name: "a.bin")
+        XCTAssertEqual(original, Data("alpha".utf8))
+        let unique = AttachmentImport(store: store, id: id)
+        let addition = try XCTUnwrap(unique.resolve("A.bin") { _ in
+            XCTFail("Unique name prompted"); return .abort
+        })
+        try await unique.perform(file, as: addition, read: { _ in Data([4]) })
+        XCTAssertNil(store.operationFailure)
+        let replacement = Data([5, 6])
+        try replacement.write(to: file)
+        let replace = AttachmentImport(store: store, id: id)
+        let confirmed = try XCTUnwrap(replace.resolve(file.lastPathComponent) { alert in
+            XCTAssertEqual(alert.buttons.map(\.title), ["Keep Both…", "Cancel", "Replace"])
+            XCTAssertTrue(alert.buttons.last?.hasDestructiveAction == true)
+            return .alertThirdButtonReturn
+        })
+        try await replace.perform(file, as: confirmed)
+        XCTAssertNil(store.operationFailure)
+        XCTAssertFalse(store.isDirty)
+        store.lock()
+        store.unlock(password: "fixture-password")
+        await store.waitForUnlock()
+        for (name, expected) in ["a.bin": replacement, "b.bin": original, "copy.bin": bytes, "A.bin": Data([4])] {
+            let data = try await store.attachment(id, name: name)
+            XCTAssertEqual(data, expected, name)
+        }
+        let history = try await store.history(id)
+        XCTAssertEqual(history.count, entry.historyCount + 3)
+    }
+
+    func testAttachmentNameUsesStoredUnicodeAndSkipsOccupiedSuggestions() throws {
+        var item = MockVault.items[0]
+        let stored = "café.txt"
+        item.attachments = [stored, "café 2.txt"].map { AttachmentMetadata(name: $0, size: 1) }
+        let store = VaultStore(items: [item])
+        store.inspectedEntryID = item.id
+        let request = AttachmentImport(store: store, id: item.id)
+        let file = "cafe\u{301}.txt"
+        let replacement = try XCTUnwrap(request.resolve(file) { _ in .alertThirdButtonReturn })
+        XCTAssertTrue(replacement.replacing)
+        XCTAssertTrue(replacement.name.utf8.elementsEqual(stored.utf8))
+        let both = try XCTUnwrap(request.resolve(file) { _ in .alertFirstButtonReturn })
+        XCTAssertFalse(both.replacing)
+        XCTAssertEqual(both.name, "café 3.txt")
+    }
+
+    func testAttachmentImportDiscardsObsoleteChoicesReadsAndErrors() async throws {
+        let repository = CappedHistoryRepository()
+        let id = repository.vault.entries[0].id
+        let file = URL(fileURLWithPath: "/synthetic/a.bin")
+        repository.vault.entries[0].attachments = [AttachmentMetadata(name: "a.bin", size: 1)]
+        let store = VaultStore()
+        store.use(repository)
+        store.unlock()
+        await store.waitForUnlock()
+        defer { store.lock() }
+        store.inspectedEntryID = id
+        let initial = store.snapshotRevision
+        store.run(.putAttachment(id, "a.bin", Data([2])))
+        await store.waitForOperation()
+        XCTAssertEqual(store.operationFailure, .invalidOperation)
+        store.operationFailure = nil
+        XCTAssertNil(AttachmentImport(store: store, id: id).resolve(file.lastPathComponent) { _ in
+            store.inspectedEntryID = nil
+            store.inspectedEntryID = id
+            return .alertThirdButtonReturn
+        })
+        func importReplacement(read: (URL) async throws -> Data) async throws {
+            let request = AttachmentImport(store: store, id: id)
+            let destination = try XCTUnwrap(request.resolve(file.lastPathComponent) { _ in .alertThirdButtonReturn })
+            try await request.perform(file, as: destination, read: read)
+        }
+        try await importReplacement { _ in
+            store.selectedItemID = nil
+            store.selectedItemID = id
+            return Data([2])
+        }
+        XCTAssertEqual(store.snapshotRevision, initial)
+        var updated: UUID?
+        try await importReplacement { _ in
+            store.run(.putAttachment(id, "a.bin", Data([3]), replacing: true))
+            await store.waitForOperation()
+            updated = store.snapshotRevision
+            return Data([4, 5])
+        }
+        XCTAssertNotEqual(updated, initial)
+        XCTAssertEqual(store.snapshotRevision, updated)
+        try await importReplacement { _ in
+            store.autoLock()
+            store.unlock()
+            await store.waitForUnlock()
+            store.inspectedEntryID = id
+            throw AttachmentImport.Failure.tooLarge
+        }
+        XCTAssertNil(store.operationFailure)
+        XCTAssertEqual(store.items.first?.attachments.first?.size, 1)
+    }
+
     func testAttachmentImportRejectsOversizedSparseFiles() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         XCTAssertTrue(FileManager.default.createFile(atPath: url.path, contents: nil))
@@ -2481,7 +2620,7 @@ private final class CappedHistoryRepository: VaultRepository {
 
     func load(password: String, keyFile: URL?) async throws -> Vault { vault }
     func execute(_ command: VaultCommand) async throws -> VaultCommandResult {
-        guard case .putAttachment(_, let name, let data) = command else { throw VaultFailure.invalidOperation }
+        guard case .putAttachment(_, let name, let data, _) = command else { throw VaultFailure.invalidOperation }
         version = vault.entries[0]
         vault.entries[0].attachments = [AttachmentMetadata(name: name, size: UInt64(data.count))]
         return VaultCommandResult(vault: vault)
