@@ -1986,6 +1986,88 @@ final class KdbxIntegrationTests: XCTestCase {
         XCTAssertEqual(redactedSnapshot.displayedValue(for: redactedSnapshot.customFields[0], revealed: true), VaultItem.secretMask)
     }
 
+    func testRevealStateResetsOnExternalUpdateAndPreservesOnOTPRefresh() async throws {
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".kdbx")
+        try FileManager.default.copyItem(at: fixture(), to: copy)
+        defer {
+            try? FileManager.default.removeItem(at: copy)
+            try? FileManager.default.removeItem(atPath: copy.path + ".bak")
+        }
+
+        let store = VaultStore()
+        store.openFile(copy)
+        store.unlock(password: "fixture-password")
+        await store.waitForUnlock()
+        let selected = try XCTUnwrap(store.items.first)
+        store.selectedItemID = selected.id
+        await store.waitForSelection()
+        let initialEntry = try XCTUnwrap(store.selectedEntry)
+        let initialRevision = store.snapshotRevision
+
+        var revealState = ItemRevealState()
+        revealState.toggle(
+            .standard(.notes),
+            revision: initialRevision,
+            contentVersion: initialEntry.secretContentVersion
+        )
+        XCTAssertTrue(
+            revealState.isRevealed(
+                .standard(.notes),
+                revision: initialRevision,
+                contentVersion: initialEntry.secretContentVersion
+            )
+        )
+
+        var otpTickEntry = initialEntry
+        otpTickEntry.oneTimePassword = OneTimePassword(code: "999 888", period: 30)
+        XCTAssertTrue(
+            revealState.isRevealed(
+                .standard(.notes),
+                revision: initialRevision,
+                contentVersion: otpTickEntry.secretContentVersion
+            ),
+            "Periodic OTP code updates must not collapse currently revealed fields"
+        )
+
+        let external = RustVaultRepository(url: copy)
+        _ = try await external.load(password: "fixture-password", keyFile: nil)
+        var updated = try await external.entry(initialEntry.id)
+        updated.notes = "EXTERNAL-BACKUP-CODE-777"
+        _ = try await external.execute(.updateEntry(updated))
+        external.lock()
+
+        store.refreshFromDisk()
+        await store.waitForRefresh()
+        let refreshed = try XCTUnwrap(store.selectedEntry)
+        XCTAssertEqual(refreshed.id, initialEntry.id)
+        XCTAssertEqual(refreshed.notes, "EXTERNAL-BACKUP-CODE-777")
+        XCTAssertNotEqual(store.snapshotRevision, initialRevision)
+        XCTAssertFalse(
+            revealState.isRevealed(
+                .standard(.notes),
+                revision: store.snapshotRevision,
+                contentVersion: refreshed.secretContentVersion
+            ),
+            "External updates must hide newly loaded secrets until revealed again"
+        )
+
+        var standaloneState = ItemRevealState()
+        standaloneState.toggle(
+            .standard(.notes),
+            revision: nil,
+            contentVersion: initialEntry.secretContentVersion
+        )
+        XCTAssertFalse(
+            standaloneState.isRevealed(
+                .standard(.notes),
+                revision: nil,
+                contentVersion: refreshed.secretContentVersion
+            ),
+            "Updated entry content must reset reveal state even without a snapshot revision"
+        )
+        store.lock()
+    }
+
     func testAutosaveConflictKeepsEditInMemoryAndAllowsSaveAs() async throws {
         let suite = "KeeLockerTests.\(UUID().uuidString)"
         let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))

@@ -15,10 +15,11 @@ struct ItemDetailView: View {
     let availableTags: [VaultTagSummary]
     let onSelectTag: ((String) -> Void)?
     let onSelectGroup: ((VaultGroup) -> Void)?
+    let snapshotRevision: UUID?
     @Binding private var draft: ItemEditingDraft
     private var isEditing: Bool { isNew || (hasDraft && draft.item.id == item.id) }
     @State private var headerWidth: CGFloat = 0
-    @State private var revealedFields: Set<RevealableField> = []
+    @State private var revealState = ItemRevealState()
     @State private var copiedValue: CopiedValue?
     @State private var copyFeedbackToken = UUID()
     @State private var showsIconPicker = false
@@ -41,7 +42,8 @@ struct ItemDetailView: View {
          onBeginEditing: (() -> Bool)? = nil, onCancel: (() -> Void)? = nil,
          customIcons: [VaultCustomIcon] = [], availableTags: [VaultTagSummary] = [],
          onSelectTag: ((String) -> Void)? = nil,
-         onSelectGroup: ((VaultGroup) -> Void)? = nil) {
+         onSelectGroup: ((VaultGroup) -> Void)? = nil,
+         snapshotRevision: UUID? = nil) {
         _item = item
         self.canEdit = canEdit
         self.canFavorite = canFavorite
@@ -54,6 +56,7 @@ struct ItemDetailView: View {
         self.availableTags = availableTags
         self.onSelectTag = onSelectTag
         self.onSelectGroup = onSelectGroup
+        self.snapshotRevision = snapshotRevision
         _draft = draft
     }
 
@@ -62,15 +65,19 @@ struct ItemDetailView: View {
     }
 
     private func isRevealed(_ field: RevealableField) -> Bool {
-        revealedFields.contains(field)
+        revealState.isRevealed(
+            field,
+            revision: snapshotRevision,
+            contentVersion: presentedItem.secretContentVersion
+        )
     }
 
     private func toggleReveal(_ field: RevealableField) {
-        if revealedFields.contains(field) {
-            revealedFields.remove(field)
-        } else {
-            revealedFields.insert(field)
-        }
+        revealState.toggle(
+            field,
+            revision: snapshotRevision,
+            contentVersion: presentedItem.secretContentVersion
+        )
     }
 
     var body: some View {
@@ -89,15 +96,18 @@ struct ItemDetailView: View {
         }
         .background(KeeTheme.canvas)
         .onAppear { if isNew && !draft.item.isStandardFieldProtected(.title) { titleHasFocus = true } }
-        .onChange(of: item.id) {
-            revealedFields.removeAll()
+        .onChange(of: snapshotRevision) {
+            revealState.reset()
+        }
+        .onChange(of: item.secretContentVersion) {
+            revealState.reset()
         }
         .onChange(of: item.oneTimePassword?.code) {
             if copiedValue == .oneTimePassword { copiedValue = nil }
         }
         .onDisappear {
             invalidateIconImport()
-            revealedFields.removeAll()
+            revealState.reset()
         }
         .fileImporter(isPresented: $importsIcon, allowedContentTypes: [.image]) { [token = iconImportToken] result in
             guard let token, iconImports.isCurrent(token),
@@ -252,7 +262,7 @@ struct ItemDetailView: View {
         } else {
             DetailActionButton(title: "Edit", iconName: "pencil", size: .header, precedesDivider: true) {
                 guard onBeginEditing?() ?? true else { return }
-                revealedFields.removeAll()
+                revealState.reset()
                 copiedValue = nil
                 draft = ItemEditingDraft(item)
                 hasDraft = true
@@ -551,7 +561,7 @@ struct ItemDetailView: View {
                                 Text(presentedItem.displayedValue(for: .notes, revealed: showsNotes))
                                     .font(showsNotes && canAccessNotes ? .body : .system(.body, design: .monospaced))
                                     .foregroundStyle(.primary.opacity(0.86))
-                                    .textSelection(.enabled)
+                                    .textSelection(.disabled)
                                     .privacySensitive()
                                     .fixedSize(horizontal: false, vertical: true)
                                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -743,8 +753,11 @@ struct ItemDetailView: View {
         importTask = Task {
             defer { if iconImports.isCurrent(token) { isDownloadingIcon = false; importTask = nil } }
             do {
-                guard let icon = try await iconImports.loadWebsite(url, request: token),
+                guard var icon = try await iconImports.loadWebsite(url, request: token),
                       isEditing, canEdit, draft.item.website == website else { return }
+                if draft.item.isStandardFieldProtected(.website) {
+                    icon.name = VaultItem.protectedWebsiteIconName
+                }
                 draft.item.useWebsiteIcon(icon, origin: url)
                 showsIconPicker = false
             } catch {
@@ -755,9 +768,48 @@ struct ItemDetailView: View {
     }
 }
 
-private enum RevealableField: Hashable {
+enum RevealableField: Hashable {
     case standard(VaultItem.StandardField)
     case custom(UUID)
+}
+
+struct ItemRevealState: Equatable {
+    private var fields: Set<RevealableField> = []
+    private var revision: UUID?
+    private var contentVersion: VaultItem.SecretContentVersion?
+
+    func isRevealed(
+        _ field: RevealableField,
+        revision: UUID?,
+        contentVersion: VaultItem.SecretContentVersion
+    ) -> Bool {
+        fields.contains(field)
+            && self.revision == revision
+            && self.contentVersion == contentVersion
+    }
+
+    mutating func toggle(
+        _ field: RevealableField,
+        revision: UUID?,
+        contentVersion: VaultItem.SecretContentVersion
+    ) {
+        if self.revision != revision || self.contentVersion != contentVersion {
+            fields.removeAll()
+            self.revision = revision
+            self.contentVersion = contentVersion
+        }
+        if fields.contains(field) {
+            fields.remove(field)
+        } else {
+            fields.insert(field)
+        }
+    }
+
+    mutating func reset() {
+        fields.removeAll()
+        revision = nil
+        contentVersion = nil
+    }
 }
 
 private enum CopiedValue: Equatable {
@@ -821,6 +873,8 @@ private struct CredentialRow<Trailing: View>: View {
                 content
                     .contentShape(Rectangle())
                     .onTapGesture(perform: onActivate)
+            } else if isPrivacySensitive {
+                content.textSelection(.disabled)
             } else {
                 content.textSelection(.enabled)
             }

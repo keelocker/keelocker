@@ -811,7 +811,7 @@ final class VaultStore: ObservableObject {
         recycledGroupIDs = vault.recycledGroupIDs
         recycleBinID = vault.recycleBinID.flatMap { recycledGroupIDs.contains($0) ? $0 : nil }
         recycleBinEnabled = vault.recycleBinEnabled
-        customIcons = vault.customIcons
+        customIcons = VaultItem.sanitizedCustomIcons(vault.customIcons, for: vault.entries)
         collapsedGroupIDs.formIntersection(Set(vault.groups.map(\.id)))
         items = vault.entries
         tagSummaries = VaultTagSummary.catalog(for: activeItems)

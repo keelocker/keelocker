@@ -148,7 +148,10 @@ final class MemoryVaultRepository: VaultRepository {
 
     private func committed(_ entry: VaultEntry) -> VaultEntry {
         var result = entry
-        if case .imported(let icon) = result.icon {
+        if case .imported(var icon) = result.icon {
+            if result.isStandardFieldProtected(.website), result.websiteIconOrigin != nil {
+                icon.name = VaultItem.protectedWebsiteIconName
+            }
             let stored = vault.customIcons.first { $0.data == icon.data } ?? icon
             if !vault.customIcons.contains(where: { $0.id == stored.id }) { vault.customIcons.append(stored) }
             result.icon = .custom(stored)

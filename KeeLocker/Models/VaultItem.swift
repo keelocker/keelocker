@@ -104,9 +104,88 @@ struct OneTimePassword: Hashable, Sendable, Codable {
 }
 
 extension VaultItem {
+    struct CustomFieldContent: Hashable, Sendable {
+        let name: String
+        let value: String
+        let isSensitive: Bool
+    }
+
+    struct SecretContentVersion: Hashable, Sendable {
+        let id: UUID
+        let isRedacted: Bool
+        let modifiedAt: Date
+        let protectedStandardFields: Set<StandardField>
+        let title: String
+        let username: String
+        let password: String
+        let website: String
+        let notes: String
+        let customFields: [CustomFieldContent]
+    }
+
     static let protectedTitlePlaceholder = "Protected login"
+    static let protectedWebsiteIconName = "Website icon"
     static let secretMask = "••••••••••••••••••••"
     static let compactSecretMask = "••••••••••"
+
+    var secretContentVersion: SecretContentVersion {
+        SecretContentVersion(
+            id: id,
+            isRedacted: isRedacted,
+            modifiedAt: modifiedAt,
+            protectedStandardFields: protectedStandardFields,
+            title: title,
+            username: username,
+            password: password,
+            website: website,
+            notes: notes,
+            customFields: customFields.map {
+                CustomFieldContent(name: $0.name, value: $0.value, isSensitive: $0.isSensitive)
+            }
+        )
+    }
+
+    static func sanitizedCustomIcons(
+        _ icons: [VaultCustomIcon],
+        for entries: [VaultItem]
+    ) -> [VaultCustomIcon] {
+        struct IconHostKey: Hashable {
+            let iconID: UUID
+            let host: String
+        }
+        var protectedHosts: Set<IconHostKey> = []
+        var publicHosts: Set<IconHostKey> = []
+        for entry in entries {
+            let iconID: UUID?
+            switch entry.icon {
+            case .custom(let icon), .imported(let icon): iconID = icon.id
+            case .builtIn, nil: iconID = nil
+            }
+            guard let iconID else { continue }
+            var hosts: [String] = []
+            if let originHost = entry.websiteIconOrigin?.host?.lowercased() {
+                hosts.append(originHost)
+            }
+            if let websiteHost = FaviconDownloader.origin(for: entry.website)?.host?.lowercased() {
+                hosts.append(websiteHost)
+            }
+            let isProtected = entry.isStandardFieldProtected(.website)
+            for host in hosts {
+                let key = IconHostKey(iconID: iconID, host: host)
+                if isProtected { protectedHosts.insert(key) }
+                else { publicHosts.insert(key) }
+            }
+        }
+        return icons.map { icon in
+            let normalized = icon.name
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+                .lowercased()
+            let key = IconHostKey(iconID: icon.id, host: normalized)
+            guard protectedHosts.contains(key), !publicHosts.contains(key) else { return icon }
+            return VaultCustomIcon(id: icon.id, name: protectedWebsiteIconName, data: icon.data)
+        }
+    }
 
     func isStandardFieldProtected(_ field: StandardField) -> Bool {
         field == .password || protectedStandardFields.contains(field)

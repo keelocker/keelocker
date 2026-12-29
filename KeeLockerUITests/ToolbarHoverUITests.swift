@@ -924,7 +924,7 @@ final class ToolbarHoverUITests: XCTestCase {
     }
 
     @discardableResult
-    private func runKeePassXC(_ arguments: [String]) throws -> String {
+    private func runKeePassXC(_ arguments: [String], stdin: String = "fixture-password\n") throws -> String {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/Applications/KeePassXC.app/Contents/MacOS/keepassxc-cli")
         process.arguments = arguments
@@ -934,7 +934,7 @@ final class ToolbarHoverUITests: XCTestCase {
         process.standardOutput = output
         process.standardError = output
         try process.run()
-        input.fileHandleForWriting.write(Data("fixture-password\n".utf8))
+        input.fileHandleForWriting.write(Data(stdin.utf8))
         try input.fileHandleForWriting.close()
         let bytes = output.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
@@ -1005,6 +1005,148 @@ final class ToolbarHoverUITests: XCTestCase {
         app.buttons["sidebar.lock"].click()
         XCTAssertTrue(app.staticTexts["KeeLocker is locked"].waitForExistence(timeout: 3))
         XCTAssertFalse(app.staticTexts["developer@example.test"].exists)
+    }
+
+    func testProtectedStandardFieldsMaskRevealEditFocusAndResetOnExternalUpdate() throws {
+        useASCIIKeyboard()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let entryUUID = "AAAAAAAAAAAAAAAAAAAAAg=="
+        let rootUUID = "AAAAAAAAAAAAAAAAAAAAAQ=="
+        func writeVault(notes: String, to destination: URL) throws {
+            let xmlURL = directory.appendingPathComponent(UUID().uuidString + ".xml")
+            let xml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <KeePassFile>
+              <Meta>
+                <DatabaseName>Protected Fields Vault</DatabaseName>
+                <MemoryProtection>
+                  <ProtectTitle>True</ProtectTitle>
+                  <ProtectUserName>True</ProtectUserName>
+                  <ProtectPassword>True</ProtectPassword>
+                  <ProtectURL>True</ProtectURL>
+                  <ProtectNotes>True</ProtectNotes>
+                </MemoryProtection>
+              </Meta>
+              <Root>
+                <Group>
+                  <UUID>\(rootUUID)</UUID>
+                  <Name>Root</Name>
+                  <Entry>
+                    <UUID>\(entryUUID)</UUID>
+                    <Tags>protected-ui-test</Tags>
+                    <String><Key>Title</Key><Value ProtectInMemory="True">SecretTitleUI</Value></String>
+                    <String><Key>UserName</Key><Value ProtectInMemory="True">secret-user-ui</Value></String>
+                    <String><Key>Password</Key><Value ProtectInMemory="True">secret-pass-ui</Value></String>
+                    <String><Key>URL</Key><Value ProtectInMemory="True">https://secret-ui.example.test</Value></String>
+                    <String><Key>Notes</Key><Value ProtectInMemory="True">\(notes)</Value></String>
+                  </Entry>
+                </Group>
+              </Root>
+            </KeePassFile>
+            """
+            try Data(xml.utf8).write(to: xmlURL)
+            let staged = directory.appendingPathComponent(UUID().uuidString + ".kdbx")
+            try runKeePassXC(
+                ["import", "-q", "-p", "-t", "100", xmlURL.path, staged.path],
+                stdin: "fixture-password\nfixture-password\n"
+            )
+            if FileManager.default.fileExists(atPath: destination.path) {
+                _ = try FileManager.default.replaceItemAt(destination, withItemAt: staged)
+            } else {
+                try FileManager.default.moveItem(at: staged, to: destination)
+            }
+        }
+
+        let vaultURL = directory.appendingPathComponent("protected-ui.kdbx")
+        try writeVault(notes: "BACKUP-CODE-ONE", to: vaultURL)
+
+        let app = XCUIApplication()
+        app.launchArguments = ["--disable-updates", "--ignore-last-vault", "--disable-touch-id",
+                               "-automaticallyDownloadWebsiteIcons", "NO"]
+        app.launch()
+        app.activate()
+        defer { app.terminate() }
+
+        let open = app.buttons["Open Vault…"]
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        open.click()
+        let choose = app.buttons["OKButton"]
+        XCTAssertTrue(choose.waitForExistence(timeout: 3))
+        app.searchFields["Search"].click()
+        app.typeKey("g", modifierFlags: [.command, .shift])
+        let pathField = app.textFields["PathTextField"]
+        XCTAssertTrue(pathField.waitForExistence(timeout: 3))
+        pathField.click()
+        app.typeKey("a", modifierFlags: .command)
+        pathField.typeText(vaultURL.path)
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(choose.waitForExistence(timeout: 3))
+        choose.click()
+
+        let password = app.secureTextFields["Master Password"]
+        XCTAssertTrue(password.waitForExistence(timeout: 3))
+        password.click()
+        app.typeText("fixture-password")
+        app.buttons["Unlock"].click()
+        let vaultName = app.descendants(matching: .any).matching(identifier: "sidebar.vaultName").firstMatch
+        XCTAssertTrue(vaultName.waitForExistence(timeout: 15))
+
+        // Protected values must stay hidden in the list, search, and detail view.
+        XCTAssertTrue(app.staticTexts["Protected login"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.staticTexts["SecretTitleUI"].exists)
+        XCTAssertFalse(app.staticTexts["secret-user-ui"].exists)
+        XCTAssertFalse(app.staticTexts["https://secret-ui.example.test"].exists)
+        XCTAssertFalse(app.staticTexts["BACKUP-CODE-ONE"].exists)
+
+        let search = app.toolbars.searchFields.firstMatch
+        search.click()
+        app.typeText("BACKUP-CODE-ONE")
+        XCTAssertTrue(app.staticTexts["No matching logins"].waitForExistence(timeout: 3))
+        search.click()
+        app.typeKey("a", modifierFlags: .command)
+        app.typeText("protected-ui-test")
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Protected login,")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 3))
+        row.click()
+
+        // Reveal protected notes, then replace them externally on disk.
+        let showNotes = app.buttons["Show notes"]
+        XCTAssertTrue(showNotes.waitForExistence(timeout: 3))
+        showNotes.click()
+        XCTAssertTrue(app.staticTexts["BACKUP-CODE-ONE"].waitForExistence(timeout: 3))
+
+        try writeVault(notes: "BACKUP-CODE-TWO", to: vaultURL)
+        let hidPrevious = expectation(
+            for: NSPredicate(format: "exists == false"),
+            evaluatedWith: app.staticTexts["BACKUP-CODE-ONE"]
+        )
+        wait(for: [hidPrevious], timeout: 10)
+        XCTAssertFalse(app.staticTexts["BACKUP-CODE-TWO"].exists)
+        XCTAssertTrue(app.buttons["Show notes"].waitForExistence(timeout: 3))
+        app.buttons["Show notes"].click()
+        XCTAssertTrue(app.staticTexts["BACKUP-CODE-TWO"].waitForExistence(timeout: 3))
+
+        // Edit mode masks protected fields until focused in the active window.
+        app.buttons["Edit"].click()
+        let editNotes = app.buttons["entry.notes"]
+        XCTAssertTrue(editNotes.waitForExistence(timeout: 3))
+        XCTAssertFalse(app.staticTexts["BACKUP-CODE-TWO"].exists)
+        let usernameField = app.textFields["entry.username"]
+        XCTAssertTrue(usernameField.waitForExistence(timeout: 3))
+        XCTAssertEqual(usernameField.value as? String, "")
+
+        editNotes.click()
+        let notesEditor = app.textViews["entry.notes"]
+        XCTAssertTrue(notesEditor.waitForExistence(timeout: 3))
+        XCTAssertEqual(notesEditor.value as? String, "BACKUP-CODE-TWO")
+
+        usernameField.click()
+        XCTAssertEqual(usernameField.value as? String, "secret-user-ui")
+        XCTAssertTrue(app.buttons["entry.notes"].waitForExistence(timeout: 3))
+        app.buttons["Cancel"].click()
     }
 
     override func setUpWithError() throws {

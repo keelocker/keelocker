@@ -35,6 +35,7 @@ pub const STANDARD: [&str; 5] = ["Title", "UserName", "Password", "URL", "Notes"
 pub const WEBSITE_ICON_ORIGIN: &str = "KeeLocker.WebsiteIcon.Origin";
 pub const WEBSITE_ICON_UUID: &str = "KeeLocker.WebsiteIcon.UUID";
 pub const MANUAL_ICON: &str = "KeeLocker.Icon.Manual";
+pub const PROTECTED_WEBSITE_ICON_NAME: &str = "Website icon";
 
 pub fn icon_identity(icon: &Icon) -> String {
     match icon {
@@ -75,14 +76,145 @@ fn website_icon_origin(source: &EntryRef<'_>) -> Option<String> {
     }
 }
 
+fn url_host(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let after_scheme = if let Some((scheme, rest)) = trimmed.split_once("://") {
+        if !matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https") {
+            return None;
+        }
+        rest
+    } else {
+        trimmed
+    };
+    let authority = after_scheme
+        .split(['/', '?', '#'])
+        .next()
+        .filter(|s| !s.is_empty())?;
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    let host = if let Some(rest) = host_port.strip_prefix('[') {
+        let end = rest.find(']')?;
+        &rest[..end]
+    } else {
+        host_port.split(':').next().unwrap_or(host_port)
+    };
+    if host.is_empty() || host.contains(char::is_whitespace) {
+        return None;
+    }
+    Some(host.to_ascii_lowercase())
+}
+
+type IconHostSet = std::collections::HashSet<(keepass::db::CustomIconId, String)>;
+
+fn website_icon_hosts(db: &Database) -> (IconHostSet, IconHostSet) {
+    let mut protected_hosts = std::collections::HashSet::new();
+    let mut public_hosts = std::collections::HashSet::new();
+    let mut record = |entry: &EntryRef<'_>| {
+        let url_protected = entry.fields.get("URL").is_some_and(|v| v.is_protected());
+        let target = if url_protected {
+            &mut protected_hosts
+        } else {
+            &mut public_hosts
+        };
+        if let Some(Icon::Custom(icon_id)) = entry.icon() {
+            if let Some(origin) = website_icon_origin(entry) {
+                if let Some(host) = url_host(&origin) {
+                    target.insert((*icon_id, host));
+                }
+            }
+            if let Some(url) = entry.get_url() {
+                if let Some(host) = url_host(url) {
+                    target.insert((*icon_id, host));
+                }
+            }
+        }
+        if url_protected {
+            if let (
+                Some(CustomDataValue::String(stored_id)),
+                Some(CustomDataValue::String(origin)),
+            ) = (
+                entry
+                    .custom_data
+                    .get(WEBSITE_ICON_UUID)
+                    .and_then(|v| v.value.as_ref()),
+                entry
+                    .custom_data
+                    .get(WEBSITE_ICON_ORIGIN)
+                    .and_then(|v| v.value.as_ref()),
+            ) {
+                if let (Ok(uuid), Some(host)) = (uuid::Uuid::parse_str(stored_id), url_host(origin))
+                {
+                    if let Some(icon) = db
+                        .iter_all_custom_icons()
+                        .find(|icon| icon.id().uuid() == uuid)
+                    {
+                        protected_hosts.insert((icon.id(), host));
+                    }
+                }
+            }
+        }
+    };
+    for entry in db.iter_all_entries() {
+        record(&entry);
+        let count = entry.history.as_ref().map_or(0, |h| h.get_entries().len());
+        for index in 0..count {
+            if let Some(historical) = entry.historical(index) {
+                record(&historical);
+            }
+        }
+    }
+    (protected_hosts, public_hosts)
+}
+
+fn sanitized_custom_icon(
+    icon: keepass::db::CustomIconRef<'_>,
+    protected_hosts: &IconHostSet,
+    public_hosts: &IconHostSet,
+) -> CoreCustomIcon {
+    let name = icon.name.as_ref().map(|raw| {
+        let normalized = raw
+            .trim()
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .to_ascii_lowercase();
+        let key = (icon.id(), normalized);
+        if protected_hosts.contains(&key) && !public_hosts.contains(&key) {
+            PROTECTED_WEBSITE_ICON_NAME.to_owned()
+        } else {
+            raw.clone()
+        }
+    });
+    CoreCustomIcon {
+        id: icon.id().to_string(),
+        name,
+        data: icon.data.clone(),
+    }
+}
+
 pub fn custom_icons(db: &Database) -> Vec<CoreCustomIcon> {
+    let (protected_hosts, public_hosts) = website_icon_hosts(db);
     let mut icons: Vec<_> = db
         .iter_all_custom_icons()
-        .map(|icon| CoreCustomIcon {
-            id: icon.id().to_string(),
-            name: icon.name.clone(),
-            data: icon.data.clone(),
-        })
+        .map(|icon| sanitized_custom_icon(icon, &protected_hosts, &public_hosts))
+        .collect();
+    icons.sort_by(|a, b| a.id.cmp(&b.id));
+    icons
+}
+
+pub fn custom_icons_by_ids(
+    db: &Database,
+    icon_ids: &std::collections::HashSet<keepass::db::CustomIconId>,
+) -> Vec<CoreCustomIcon> {
+    if icon_ids.is_empty() {
+        return Vec::new();
+    }
+    let (protected_hosts, public_hosts) = website_icon_hosts(db);
+    let mut icons: Vec<_> = icon_ids
+        .iter()
+        .filter_map(|id| db.custom_icon(*id))
+        .map(|icon| sanitized_custom_icon(icon, &protected_hosts, &public_hosts))
         .collect();
     icons.sort_by(|a, b| a.id.cmp(&b.id));
     icons

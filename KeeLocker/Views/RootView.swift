@@ -272,7 +272,8 @@ struct RootView: View {
                 customIcons: store.customIcons,
                 availableTags: store.tagSummaries,
                 onSelectTag: store.isInRecycleBin(id: selectedID) ? nil : selectTagFromEntry,
-                onSelectGroup: store.isInRecycleBin(id: selectedID) ? nil : selectGroupFromEntry
+                onSelectGroup: store.isInRecycleBin(id: selectedID) ? nil : selectGroupFromEntry,
+                snapshotRevision: store.snapshotRevision
             )
             .id(selectedID)
             .id(store.editorGeneration)

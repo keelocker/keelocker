@@ -182,6 +182,154 @@ fn standard_field_protection_survives_both_read_projections() {
     assert_eq!(history[0].notes, "synthetic-backup-code-42");
 }
 
+#[test]
+fn protected_website_icon_names_are_sanitized_without_renaming_arbitrary_icons() {
+    use keepass::db::{CustomDataItem, CustomDataValue};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("protected-icons.kdbx");
+    let mut db = Database::new();
+    db.config.kdf_config = KdfConfig::Aes { rounds: 10 };
+
+    let secret_png = vec![0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', 1];
+    let logo_png = vec![0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', 2];
+    let shared_png = vec![0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', 3];
+    let downloaded_png = vec![0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', 4];
+
+    let mut secret_icon_uuid = String::new();
+    let secret_entry_id = db
+        .root_mut()
+        .add_entry()
+        .edit(|entry| {
+            entry.set_unprotected("Title", "Secret Site");
+            entry.set_protected("URL", "https://secret.example.test/login");
+            let mut icon = entry.set_icon_custom_new(secret_png.clone());
+            icon.name = Some("secret.example.test".into());
+            secret_icon_uuid = icon.id().to_string();
+            entry.custom_data.insert(
+                "KeeLocker.WebsiteIcon.Origin".into(),
+                CustomDataItem {
+                    value: Some(CustomDataValue::String(
+                        "https://secret.example.test/".into(),
+                    )),
+                    last_modification_time: None,
+                },
+            );
+            entry.custom_data.insert(
+                "KeeLocker.WebsiteIcon.UUID".into(),
+                CustomDataItem {
+                    value: Some(CustomDataValue::String(secret_icon_uuid.clone())),
+                    last_modification_time: None,
+                },
+            );
+        })
+        .id()
+        .to_string();
+
+    let mut logo_icon_uuid = String::new();
+    let arbitrary_entry_id = db
+        .root_mut()
+        .add_entry()
+        .edit(|entry| {
+            entry.set_unprotected("Title", "Private With Custom Logo");
+            entry.set_protected("URL", "https://private.example.test/app");
+            let mut icon = entry.set_icon_custom_new(logo_png.clone());
+            icon.name = Some("Company Logo".into());
+            logo_icon_uuid = icon.id().to_string();
+        })
+        .id()
+        .to_string();
+
+    let mut shared_icon_id = None;
+    db.root_mut().add_entry().edit(|entry| {
+        entry.set_unprotected("Title", "Public Shared");
+        entry.set_unprotected("URL", "https://shared.example.test");
+        let mut icon = entry.set_icon_custom_new(shared_png.clone());
+        icon.name = Some("shared.example.test".into());
+        shared_icon_id = Some(icon.id());
+    });
+    let shared_icon_id = shared_icon_id.unwrap();
+    let shared_icon_uuid = shared_icon_id.to_string();
+    db.root_mut().add_entry().edit(|entry| {
+        entry.set_unprotected("Title", "Protected Shared");
+        entry.set_protected("URL", "https://shared.example.test/secret");
+        entry.set_icon_custom(shared_icon_id).unwrap();
+    });
+
+    db.save(&mut fs::File::create(&path).unwrap(), key())
+        .unwrap();
+
+    let vault = CoreVault::open(path.to_string_lossy().into(), PASSWORD.into(), None).unwrap();
+    let snapshot_icons = vault.snapshot().unwrap().custom_icons;
+    assert_eq!(
+        snapshot_icons
+            .iter()
+            .find(|icon| icon.id == secret_icon_uuid)
+            .unwrap()
+            .name
+            .as_deref(),
+        Some("Website icon")
+    );
+    assert_eq!(
+        snapshot_icons
+            .iter()
+            .find(|icon| icon.id == logo_icon_uuid)
+            .unwrap()
+            .name
+            .as_deref(),
+        Some("Company Logo")
+    );
+    assert_eq!(
+        snapshot_icons
+            .iter()
+            .find(|icon| icon.id == shared_icon_uuid)
+            .unwrap()
+            .name
+            .as_deref(),
+        Some("shared.example.test")
+    );
+
+    let inspection = vault.inspect_entry(secret_entry_id, true).unwrap();
+    assert_eq!(
+        inspection
+            .custom_icons
+            .iter()
+            .find(|icon| icon.id == secret_icon_uuid)
+            .unwrap()
+            .name
+            .as_deref(),
+        Some("Website icon")
+    );
+
+    vault
+        .update_entry(
+            arbitrary_entry_id,
+            keelocker_core::CoreEntryEdit {
+                title: "Private With Custom Logo".into(),
+                username: String::new(),
+                password: String::new(),
+                url: "https://private.example.test/app".into(),
+                notes: String::new(),
+                tags: vec![],
+                custom_fields: vec![],
+                icon: Some(keelocker_core::CoreIconEdit::Website {
+                    data: downloaded_png.clone(),
+                    name: "private.example.test".into(),
+                    origin: "https://private.example.test/".into(),
+                }),
+            },
+        )
+        .unwrap();
+    vault.save().unwrap();
+
+    let raw_db = Database::parse(&fs::read(&path).unwrap(), key()).unwrap();
+    let stored = raw_db
+        .iter_all_custom_icons()
+        .find(|icon| icon.data == downloaded_png)
+        .unwrap();
+    assert_eq!(stored.name.as_deref(), Some("Website icon"));
+}
+
 fn assert_entry(entry: CoreEntry) {
     assert_eq!(entry.password, "   ");
     assert_eq!(entry.notes, " \u{2003} ");
