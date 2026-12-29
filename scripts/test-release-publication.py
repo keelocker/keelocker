@@ -122,6 +122,15 @@ class PublicationTests(unittest.TestCase):
             cls.extension = cls.build_extension(Path(staging), "0.1.0").read_bytes()
 
     def setUp(self):
+        for check in ("verify_app", "verify_dmg"):
+            mock = patch.object(publication.distribution, check)
+            setattr(self, check, mock.start())
+            self.addCleanup(mock.stop)
+        settings = patch.dict(os.environ, {"KEELOCKER_DISTRIBUTION": "adhoc",
+                                           "KEELOCKER_SIGN_IDENTITY": "", "KEELOCKER_NOTARY_PROFILE": "",
+                                           "KEELOCKER_SIGN_KEYCHAIN": ""})
+        settings.start()
+        self.addCleanup(settings.stop)
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.directory = Path(self.temporary.name)
@@ -210,6 +219,30 @@ class PublicationTests(unittest.TestCase):
         expected = "".join(f"{hashlib.sha256(self.remote[name]).hexdigest()}  {name}\n"
                            for name in (self.name, self.zip_name))
         self.assertEqual(self.remote["SHA256SUMS.txt"], expected.encode())
+
+    def test_developer_id_retry_rechecks_uploaded_bytes_before_sparkle_or_upload(self):
+        name = "Developer ID Application: Example (123456789A)"
+        self.remote[self.name] = b"existing ad-hoc image"
+
+        def reject(archive, identity):
+            self.assertEqual(archive.read_bytes(), self.remote[self.name])
+            self.assertEqual(identity, name)
+            raise ValueError("missing ticket")
+
+        self.verify_dmg.side_effect = reject
+        with patch.dict(os.environ, KEELOCKER_DISTRIBUTION="developer-id", KEELOCKER_SIGN_IDENTITY=name), \
+             self.assertRaisesRegex(ValueError, "missing ticket"):
+            self.publish()
+        self.assertFalse(self.generated_archives)
+        self.assertTrue(self.release["draft"])
+        self.assertEqual(set(self.remote), {self.name})
+
+    def test_wrong_mounted_app_identity_stops_publication(self):
+        self.verify_app.side_effect = ValueError("wrong signer")
+        with self.assertRaisesRegex(ValueError, "wrong signer"):
+            self.publish()
+        self.assertFalse(self.remote)
+        self.assertFalse(self.generated_archives)
 
     def test_chrome_zip_is_reproducible_with_manifest_at_root(self):
         archive = self.build_extension(self.directory, "1.2.3-beta.4")

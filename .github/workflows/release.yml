@@ -3,6 +3,12 @@ name: Release DMG
 "on":
   workflow_dispatch:
     inputs:
+      distribution:
+        description: Application signature and notarization (ignored for channel-only retries)
+        required: true
+        type: choice
+        options: [adhoc, developer-id]
+        default: adhoc
       tag:
         description: Leave blank to publish the only draft, or enter a tag. Required for channel retries.
         required: false
@@ -27,13 +33,14 @@ jobs:
   dmg:
     name: Universal macOS DMG and Chromium extension
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 90
     permissions:
       contents: write
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       RUSTUP_TOOLCHAIN: stable
       KEELOCKER_RELEASE_ARCHS: arm64 x86_64
+      KEELOCKER_DISTRIBUTION: ${{ inputs.distribution }}
     steps:
       - name: Resolve release tag
         id: release
@@ -59,7 +66,7 @@ jobs:
                 else .[0].tag_name end')"
           fi
           if [[ ! "$TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]; then
-            echo "::error::Invalid release tag. Use a version such as 0.1.0-beta.6."
+            echo "::error::Invalid release tag. Expected X.Y.Z or X.Y.Z-beta.N."
             exit 1
           fi
           echo "Selected release $TAG"
@@ -83,6 +90,15 @@ jobs:
           echo "KEELOCKER_RELEASE_LABEL=$label" >> "$GITHUB_ENV"
           echo "KEELOCKER_BUILD_NUMBER=$build_number" >> "$GITHUB_ENV"
           echo "KEELOCKER_RELEASE_OUTPUT=$RUNNER_TEMP/keelocker-release" >> "$GITHUB_ENV"
+          derived="$RUNNER_TEMP/keelocker-release/DerivedData"
+          if [[ "${{ inputs.refresh_channels }}" != true ]]; then
+            case "$KEELOCKER_DISTRIBUTION" in
+              adhoc) ;;
+              developer-id) derived="$RUNNER_TEMP/keelocker-compile/DerivedData" ;;
+              *) echo "::error::Unknown distribution mode"; exit 1 ;;
+            esac
+          fi
+          echo "SPARKLE_TOOLS=$derived/SourcePackages/artifacts/sparkle/Sparkle/bin" >> "$GITHUB_ENV"
       - name: Require selected Xcode
         run: xcodebuild -version
       - name: Require update signing key
@@ -95,9 +111,22 @@ jobs:
       - name: Fetch locked dependency sources for notices
         if: ${{ !inputs.refresh_channels }}
         run: cargo fetch --locked
-      - name: Build and inspect universal DMG
-        if: ${{ !inputs.refresh_channels }}
+      - name: Build and inspect ad-hoc universal DMG
+        if: ${{ !inputs.refresh_channels && inputs.distribution == 'adhoc' }}
         run: bash scripts/release.sh build
+      - name: Compile universal app before installing credentials
+        if: ${{ !inputs.refresh_channels && inputs.distribution == 'developer-id' }}
+        run: KEELOCKER_RELEASE_OUTPUT="$RUNNER_TEMP/keelocker-compile" bash scripts/release.sh compile
+      - name: Sign, notarize and verify Developer ID distribution
+        if: ${{ !inputs.refresh_channels && inputs.distribution == 'developer-id' }}
+        env:
+          KEELOCKER_SIGN_IDENTITY: ${{ vars.KEELOCKER_SIGN_IDENTITY }}
+          DEVELOPER_ID_P12_BASE64: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          NOTARY_KEY_BASE64: ${{ secrets.NOTARY_KEY_BASE64 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: bash .release-tools/scripts/package-developer-id.sh "$RUNNER_TEMP/keelocker-compile/DerivedData/Build/Products/Release/KeeLocker.app"
       - name: Package Chromium extension from the release tag
         if: ${{ !inputs.refresh_channels }}
         run: python3 browser-extension/package-chrome.py --output "$KEELOCKER_RELEASE_OUTPUT" --label "$KEELOCKER_RELEASE_LABEL"
@@ -106,11 +135,12 @@ jobs:
         run: xcodebuild -resolvePackageDependencies -project KeeLocker.xcodeproj -scheme KeeLocker -derivedDataPath "$KEELOCKER_RELEASE_OUTPUT/DerivedData"
       - name: Verify draft assets and publish
         env:
+          KEELOCKER_SIGN_IDENTITY: ${{ inputs.distribution == 'developer-id' && vars.KEELOCKER_SIGN_IDENTITY || '' }}
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           REFRESH_CHANNELS: ${{ inputs.refresh_channels }}
         run: |
-          arguments=(--release-dir "$KEELOCKER_RELEASE_OUTPUT" --tools "$KEELOCKER_RELEASE_OUTPUT/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin" --tag "$RELEASE_TAG")
+          arguments=(--release-dir "$KEELOCKER_RELEASE_OUTPUT" --tools "$SPARKLE_TOOLS" --tag "$RELEASE_TAG")
           if [[ "$REFRESH_CHANNELS" == true ]]; then arguments+=(--refresh-channels); fi
           python3 .release-tools/scripts/publish-update.py "${arguments[@]}"

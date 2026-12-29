@@ -122,6 +122,8 @@ jobs:
         run: python3 scripts/test-update-channels.py
       - name: Install Rust and Apple Silicon target
         run: rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
+      - name: Distribution signing, notarization and version checks with simulated credentials
+        run: python3 scripts/test-distribution.py
       - name: Compare generated bindings with exported API
         run: bash scripts/check-bindings.sh
       - name: Browser protocol and native framing tests

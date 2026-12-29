@@ -42,15 +42,14 @@ resets the scheduled check cycle without starting an installation.
 Builds predating this URL and selector need one manual installation. Do not
 promote a beta to stable merely to repair the old `latest` URL.
 
-This distribution uses ad-hoc signatures without Developer ID or notarization.
-Hardened Runtime remains enabled in packaged releases, with the explicitly
-approved `com.apple.security.cs.disable-library-validation` entitlement: ad-hoc
-KeeLocker cannot share an Apple Team ID with Sparkle. This weakens macOS library
-validation, independently of update signature checks. Packaging admits only
-Sparkle's known binaries, signs helpers inside out and validates the exact
-expected entitlement dictionary. Before switching to Developer ID, remove the
-exception, use the same signing identity for all nested code, and test the
-transition rather than retaining the exception by default.
+Both [distribution modes](release.md#developer-id-and-apple-notarization) require
+the same Sparkle key, signed feed and signed DMG bytes. Packaging signs helpers
+inside out and checks Hardened Runtime. Only ad-hoc KeeLocker uses
+`com.apple.security.cs.disable-library-validation` because it cannot share an
+Apple Team ID with Sparkle. This weakens macOS library validation independently
+of Sparkle checks. Developer ID packaging signs all nested code with one identity,
+keeps library validation enabled and notarizes the signed disk image. Stapling
+changes its bytes, so it must finish before checksums or Sparkle signing.
 
 ## Installation and restart
 
@@ -120,7 +119,10 @@ The shared feed can change and is re-signed after every merge.
 If an upload fails, start a new run with the original tag. **Re-run jobs** with
 a blank tag stops before checkout to avoid selecting a different draft. Existing assets
 are never overwritten: it downloads the exact uploaded DMG, checks its embedded
-app/version/signatures, and generates the missing feed for those bytes. An uploaded
+app/version/signatures, and generates the missing feed for those bytes. Use the
+same distribution mode. Developer ID retries recheck the exact image's signer,
+ticket and Gatekeeper assessment and the mounted app's nested signatures and
+entitlements before any new upload. An uploaded
 Chromium ZIP must match the reproducible build from the tag. Existing checksums
 and feeds are verified before reuse. Unexpected/incomplete asset records,
 changed notes, another build number or a signature mismatch stop publication for
@@ -139,7 +141,7 @@ on its first successful publication. The feed is unavailable until that point.
 
 ## Verification and rollback
 
-Run Swift `AppUpdateTests` and clipboard tests, `python3
+Run Swift `AppUpdateTests` and clipboard tests, `python3 scripts/test-distribution.py`, `python3
 scripts/test-update-feed.py`, `python3 scripts/test-release-publication.py`,
 `python3 scripts/test-update-channels.py`,
 the notices check and Release packaging. Verify
@@ -155,6 +157,12 @@ python3 scripts/test-update-feed-integration.py --app /absolute/path/to/KeeLocke
 This copies the app to a temporary directory and generates an ephemeral test key
 and DMG. It exercises feed creation and modified-content rejection without reading
 or exporting the production Keychain key. It never modifies the supplied app.
+
+Before changing signing modes, test an update from the last ad-hoc build to
+Developer ID, then another Developer ID update with the same team and Sparkle
+key. Verify replacement, launch, browser host and persisted channel on a clean
+Mac. Check both beta and stable selection. Keep the bundle ID and signing team
+stable for subsequent updates.
 
 Use a temporary app installation and synthetic demo/vault with two increasing
 build numbers: check window/notes, Later/Skip, download cancellation, installation

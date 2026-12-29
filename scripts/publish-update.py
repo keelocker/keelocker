@@ -13,6 +13,8 @@ import tempfile
 import zipfile
 
 sys.dont_write_bytecode = True
+import distribution
+
 ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("update_feed", ROOT / "scripts/generate-update-feed.py")
 feed = importlib.util.module_from_spec(spec)
@@ -93,6 +95,7 @@ def require_same_draft(initial, current):
 
 
 def publish(release_dir, tools, tag):
+    identity = distribution.identity()
     repository = feed.REPOSITORY
     endpoint = release_endpoint(repository, tag)
     initial = gh_json("api", endpoint)
@@ -132,6 +135,7 @@ def publish(release_dir, tools, tag):
             shutil.copyfile(release_dir / archive_name, archive)
 
         # Read the app actually contained in the selected archive, including on retry.
+        distribution.verify_dmg(archive, identity)
         mount = directory / "mounted"
         mount.mkdir()
         subprocess.run(["hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint",
@@ -147,7 +151,9 @@ def publish(release_dir, tools, tag):
             verify_extension(extension, app, label)
             subprocess.run(["lipo", str(app / "Contents/MacOS/KeeLocker"),
                             "-verify_arch", "arm64", "x86_64"], check=True)
-            subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
+            distribution.verify_app(app, identity)
+            if identity != "-":
+                distribution.run("spctl", "--assess", "--type", "execute", app)
             subprocess.run(["ditto", str(app), str(verified / "KeeLocker.app")], check=True)
         finally:
             subprocess.run(["hdiutil", "detach", str(mount)], check=True, stdout=subprocess.DEVNULL)

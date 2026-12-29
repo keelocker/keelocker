@@ -20,11 +20,15 @@ Download the `.dmg` from [GitHub Releases](https://github.com/keelocker/keelocke
 open it, and drag **KeeLocker** to **Applications**. Eject the disk image and
 open KeeLocker from Applications.
 
-KeeLocker is distributed without an Apple Developer ID signature or
-notarization. If macOS blocks the first launch, open **System Settings → Privacy
-& Security**, find the KeeLocker message and choose **Open Anyway**, then confirm
-the launch. This creates an exception for KeeLocker; subsequent launches work
-normally. See [Apple's instructions](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac).
+Check the release notes for the signing mode. For a notarized Developer ID
+release, stop if macOS cannot verify the developer or reports a security problem.
+Report the warning with the release tag.
+
+Earlier betas through `0.1.0-beta.8` use ad-hoc signatures without Apple
+notarization. For a trusted ad-hoc build, verify the download against
+`SHA256SUMS.txt` first. If macOS cannot verify the developer, **System Settings
+→ Privacy & Security → Open Anyway** creates an exception for this app. Never
+override a damaged-app or malware warning. See [Apple's guidance](https://support.apple.com/en-us/102445).
 
 The download includes Apple Silicon and Intel builds in one app and requires
 macOS 14 or newer. Check the release notes for the systems actually tested.
