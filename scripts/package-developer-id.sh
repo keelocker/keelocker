@@ -31,4 +31,5 @@ xcrun notarytool store-credentials "$KEELOCKER_NOTARY_PROFILE" --keychain "$KEEL
 rm -f "$private/signing.p12" "$private/notary.p8"
 unset password DEVELOPER_ID_P12_BASE64 DEVELOPER_ID_P12_PASSWORD NOTARY_KEY_BASE64 NOTARY_KEY_ID NOTARY_ISSUER_ID
 umask 022
-bash scripts/release.sh package "$1"
+exec_release="$(dirname "$0")/release.sh"
+bash "$exec_release" package "$1"

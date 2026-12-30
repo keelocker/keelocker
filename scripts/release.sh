@@ -3,7 +3,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$ROOT"
+SOURCE="$(cd "${KEELOCKER_RELEASE_SOURCE:-$ROOT}" && pwd)"
+cd "$SOURCE"
 MODE="${1:-help}"
 ARCHS="${KEELOCKER_RELEASE_ARCHS:-arm64 x86_64}"
 OUTPUT="${KEELOCKER_RELEASE_OUTPUT:-}"
@@ -12,7 +13,7 @@ export KEELOCKER_DISTRIBUTION="${KEELOCKER_DISTRIBUTION-adhoc}"
 die() { echo "release: $*" >&2; exit 1; }
 usage() {
     cat <<'EOF'
-Usage: bash scripts/release.sh preflight|compile|build|package APP
+Usage: bash scripts/release.sh metadata|preflight|compile|build|package APP
 Environment:
   KEELOCKER_RELEASE_OUTPUT    New absolute output directory (required except preflight)
   KEELOCKER_RELEASE_ARCHS     "arm64 x86_64" (default), arm64, or x86_64
@@ -21,6 +22,7 @@ Environment:
   KEELOCKER_DISTRIBUTION      adhoc (default) or developer-id
   KEELOCKER_SIGN_IDENTITY     Full Developer ID Application certificate name
   KEELOCKER_NOTARY_PROFILE    notarytool Keychain profile for developer-id
+  KEELOCKER_RELEASE_SOURCE   Tagged checkout, defaults to this script's repository
 compile stops after xcodebuild. build also packages. package copies an existing app.
 Developer ID packaging uploads the signed DMG to Apple for notarization.
 No mode publishes to GitHub. See docs/release.md.
@@ -29,7 +31,7 @@ EOF
 
 case "$MODE" in
     help|-h|--help) usage; exit 0 ;;
-    preflight|compile|build|package) ;;
+    metadata|preflight|compile|build|package) ;;
     *) usage; exit 1 ;;
 esac
 project_setting() {
@@ -57,16 +59,25 @@ fi
 [[ "${LABEL%%-*}" == "$VERSION" ]] || die "Release label differs from Xcode version"
 UPDATE_CHANNEL=stable
 [[ "$LABEL" != *-* ]] || UPDATE_CHANNEL=beta
+if [[ "$MODE" == metadata ]]; then
+    printf '%s\n' "$BUILD_NUMBER"
+    exit 0
+fi
 case "$ARCHS" in
     arm64|x86_64|"arm64 x86_64") ;;
     *) die 'Architectures must be arm64, x86_64, or "arm64 x86_64"' ;;
 esac
 [[ "$(uname -s)" == Darwin ]] || die "macOS required"
-for tool in xcodebuild cargo rustc rustup codesign ditto lipo otool vtool plutil shasum file cmp git python3 hdiutil; do
+for tool in xcodebuild codesign ditto lipo otool vtool plutil shasum file cmp git python3 hdiutil; do
     command -v "$tool" >/dev/null || die "Missing tool: $tool"
 done
+if [[ "$MODE" != package || "$SOURCE" == "$ROOT" ]]; then
+    for tool in cargo rustc rustup; do
+        command -v "$tool" >/dev/null || die "Missing tool: $tool"
+    done
+fi
 if [[ "$MODE" != compile ]]; then
-    python3 scripts/distribution.py preflight
+    python3 "$ROOT/scripts/distribution.py" preflight
 fi
 
 if [[ "$MODE" == preflight ]]; then
@@ -93,11 +104,14 @@ fi
 mkdir "$OUTPUT"
 sw_vers > "$OUTPUT/host.txt"
 uname -m >> "$OUTPUT/host.txt"
-rustc --version >> "$OUTPUT/host.txt"
-cargo --version >> "$OUTPUT/host.txt"
 git rev-parse HEAD > "$OUTPUT/source-revision.txt"
 git status --short > "$OUTPUT/source-status.txt"
-python3 scripts/generate-notices.py --check > "$OUTPUT/notices-check.txt"
+# The compile runner checks notices. The signing runner only reads tagged files.
+if [[ "$MODE" != package || "$SOURCE" == "$ROOT" ]]; then
+    rustc --version >> "$OUTPUT/host.txt"
+    cargo --version >> "$OUTPUT/host.txt"
+    python3 scripts/generate-notices.py --check > "$OUTPUT/notices-check.txt"
+fi
 
 if [[ "$MODE" != package ]]; then
     for arch in $ARCHS; do
@@ -133,19 +147,19 @@ plist() { /usr/libexec/PlistBuddy -c "Print :$1" "$PLIST"; }
 [[ "$(plist LSMinimumSystemVersion)" == 14.0 ]] || die "Unexpected minimum macOS"
 plutil -p "$PLIST" > "$OUTPUT/info-plist.txt"
 for notice in LICENSE THIRD_PARTY_NOTICES.md; do
-    cmp "$ROOT/$notice" "$APP/Contents/Resources/$notice" || die "Missing or stale bundled $notice"
+    cmp "$SOURCE/$notice" "$APP/Contents/Resources/$notice" || die "Missing or stale bundled $notice"
 done
 find "$APP" -print > "$OUTPUT/bundle-files.txt"
 EXECUTABLE="$APP/Contents/MacOS/KeeLocker"
 HOST="$APP/Contents/Helpers/keelocker-browser-host"
 [[ -f "$HOST" && ! -L "$HOST" && -x "$HOST" ]] || die "Missing browser native host"
-cmp "$ROOT/browser-extension/identity.json" "$APP/Contents/Resources/browser-identity.json" || die "Missing or stale browser identity"
+cmp "$SOURCE/browser-extension/identity.json" "$APP/Contents/Resources/browser-identity.json" || die "Missing or stale browser identity"
 FRAMEWORK="$APP/Contents/Frameworks/Sparkle.framework"
 [[ "$(plist SUPublicEDKey)" == "$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$ROOT/KeeLocker/Updates/Info.plist")" ]] || die "Unexpected update public key"
 [[ "$(plist SUFeedURL)" == "https://raw.githubusercontent.com/keelocker/keelocker/updates/appcast.xml" ]] || die "Unexpected update feed"
 [[ "$(plist SURequireSignedFeed)" == true && "$(plist SUVerifyUpdateBeforeExtraction)" == true ]] || die "Unsigned updates must be rejected"
 SPARKLE_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$FRAMEWORK/Resources/Info.plist")"
-python3 - "$ROOT" "$SPARKLE_VERSION" <<'PY'
+python3 - "$SOURCE" "$SPARKLE_VERSION" <<'PY'
 import json
 from pathlib import Path
 import sys
@@ -219,7 +233,7 @@ while IFS= read -r dependency; do
         *) die "Non-system browser host dependency needs review: $dependency" ;;
     esac
 done < <(awk '/^\t/ { print $1 }' "$OUTPUT/browser-host-libraries.txt")
-python3 scripts/distribution.py sign-app "$APP" > "$OUTPUT/signature.txt"
+python3 "$ROOT/scripts/distribution.py" sign-app "$APP" > "$OUTPUT/signature.txt"
 ARCH_LABEL="${ARCHS// /-}"
 if [[ "$ARCHS" == "arm64 x86_64" ]]; then ARCH_LABEL=universal; fi
 DMG_NAME="KeeLocker-$LABEL-$ARCH_LABEL.dmg"
@@ -231,7 +245,7 @@ ditto "$APP" "$STAGING/KeeLocker.app"
 ln -s /Applications "$STAGING/Applications"
 hdiutil create -volname "KeeLocker $LABEL" -srcfolder "$STAGING" \
     -format UDZO -fs HFS+ "$DMG" > "$OUTPUT/dmg-create.log" 2>&1
-python3 scripts/distribution.py finish-dmg "$DMG"
+python3 "$ROOT/scripts/distribution.py" finish-dmg "$DMG"
 hdiutil verify "$DMG" > "$OUTPUT/dmg-verify.log" 2>&1
 (
     cd "$OUTPUT"

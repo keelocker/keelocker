@@ -91,6 +91,7 @@ The release workflow requires this secret before building, then invokes
 tag/build/URL/archive length/signature and verifies both signatures. Secret
 material travels through stdin and is removed from child process environments.
 Local generation can use the Keychain account instead.
+The draft's hidden distribution and commit comment stays out of the appcast.
 Release notes normalize CRLF/CR line endings to LF before embedding and comparing
 with XML. Other content and Markdown whitespace must still match; resumed feeds
 use the same comparison.
@@ -116,11 +117,11 @@ across both channels; changing only the marketing version does not trigger an
 update. Release archives and their per-release appcasts remain immutable assets.
 The shared feed can change and is re-signed after every merge.
 
-If an upload fails, start a new run with the original tag. **Re-run jobs** with
-a blank tag stops before checkout to avoid selecting a different draft. Existing assets
-are never overwritten: it downloads the exact uploaded DMG, checks its embedded
-app/version/signatures, and generates the missing feed for those bytes. Use the
-same distribution mode. Developer ID retries recheck the exact image's signer,
+If an upload fails, start a new run with the original tag and distribution.
+The recorded mode and commit must match. A new run with a complete DMG already
+uploaded skips compilation and Apple credential setup. The publisher downloads
+the exact uploaded DMG, checks its embedded app, version and signatures, and
+generates the missing feed for those bytes. Developer ID retries recheck the exact image's signer,
 ticket and Gatekeeper assessment and the mounted app's nested signatures and
 entitlements before any new upload. An uploaded
 Chromium ZIP must match the reproducible build from the tag. Existing checksums

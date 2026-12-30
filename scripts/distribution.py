@@ -6,6 +6,8 @@ from pathlib import Path
 import plistlib
 import re
 import subprocess
+import tarfile
+import uuid
 
 ROOT = Path(__file__).resolve().parent.parent
 ENTITLEMENTS = ROOT / "KeeLocker/KeeLocker.entitlements"
@@ -123,18 +125,78 @@ def verify_dmg(dmg, name):
     run("spctl", "--assess", "--type", "open", "--context", "context:primary-signature", dmg)
 
 
+def record_notarization(directory, output, exit_code, *, submission_id=None, default_status="Unavailable"):
+    try:
+        response = json.loads(output or b"{}")
+    except (ValueError, UnicodeError):
+        response = {}
+    if not isinstance(response, dict):
+        response = {}
+    status = response.get("status")
+    if status not in ("Accepted", "Invalid", "Rejected", "In Progress", "Uploaded"):
+        status = default_status
+    report = {"status": status, "exit_code": exit_code}
+    try:
+        report["id"] = str(uuid.UUID(str(response.get("id"))))
+    except ValueError:
+        if submission_id:
+            report["id"] = submission_id
+    rendered = json.dumps(report, indent=2) + "\n"
+    (directory / "notarization.json").write_text(rendered)
+    print(rendered, flush=True)
+    return report
+
+
+def notarize(dmg):
+    options = ["--keychain-profile", os.environ["KEELOCKER_NOTARY_PROFILE"], *keychain_args(),
+               "--output-format", "json"]
+    try:
+        result = run("xcrun", "notarytool", "submit", dmg, *options)
+    except subprocess.CalledProcessError as error:
+        record_notarization(dmg.parent, error.stdout, error.returncode)
+        raise
+    submission = record_notarization(dmg.parent, result.stdout, result.returncode, default_status="Uploaded")
+    identifier = submission.get("id")
+    if not identifier:
+        raise ValueError("Apple did not return a notarization submission ID")
+    try:
+        result = run("xcrun", "notarytool", "wait", identifier, *options, "--timeout", "40m")
+    except subprocess.CalledProcessError as error:
+        record_notarization(dmg.parent, error.stdout, error.returncode, submission_id=identifier)
+        raise
+    finished = record_notarization(dmg.parent, result.stdout, result.returncode, submission_id=identifier)
+    if finished["status"] != "Accepted" or finished.get("id") != identifier:
+        raise ValueError("Apple did not accept the DMG. Inspect notarization.json and the notary log.")
+
+
+def unpack_app(archive, expected_commit):
+    # Read the archive as data only. The app retains its framework symlinks.
+    with tarfile.open(archive) as bundle:
+        version = bundle.getmember("source-revision.txt")
+        if not version.isfile() or version.size != 41 or not re.fullmatch(r"[0-9a-f]{40}", expected_commit):
+            raise ValueError("Missing or invalid compiled app revision")
+        if bundle.extractfile(version).read() != (expected_commit + "\n").encode():
+            raise ValueError("Compiled app belongs to a different commit")
+        app = bundle.getmember("KeeLocker.app")
+        if not app.isdir():
+            raise ValueError("Expected a compiled app bundle")
+        members = bundle.getmembers()
+        names = {entry.name for entry in members}
+        if len(names) != len(members) or any(
+            name != "source-revision.txt" and name != "KeeLocker.app" and not name.startswith("KeeLocker.app/")
+            for name in names
+        ):
+            raise ValueError("Unexpected paths in compiled app archive")
+        bundle.extractall(archive.parent, filter="data")
+
+
 def finish_dmg(dmg, name):
     if name == "-":
         return
     sign(dmg, name, dmg=True)
     run("codesign", "--verify", "--strict", dmg)
     verify_signature(dmg, name)
-    result = run("xcrun", "notarytool", "submit", dmg, "--keychain-profile",
-                 os.environ["KEELOCKER_NOTARY_PROFILE"], *keychain_args(),
-                 "--wait", "--output-format", "json")
-    (dmg.parent / "notarization.json").write_bytes(result.stdout)
-    if json.loads(result.stdout).get("status") != "Accepted":
-        raise ValueError("Apple did not accept the DMG. Inspect notarization.json and the notary log.")
+    notarize(dmg)
     run("xcrun", "stapler", "staple", dmg)
     verify_dmg(dmg, name)
     run("spctl", "--assess", "--type", "execute", dmg.parent / "KeeLocker.app")
@@ -142,13 +204,18 @@ def finish_dmg(dmg, name):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["preflight", "sparkle", "sign-app", "finish-dmg"])
+    parser.add_argument("action", choices=["preflight", "sparkle", "sign-app", "finish-dmg", "unpack-app"])
     parser.add_argument("path", nargs="?", type=Path)
+    parser.add_argument("--commit")
     args = parser.parse_args()
     if args.action == "preflight":
         preflight(identity())
     elif not args.path:
         parser.error("A signing target is required")
+    elif args.action == "unpack-app":
+        if not args.commit:
+            parser.error("--commit is required to unpack a compiled app")
+        unpack_app(args.path, args.commit)
     elif args.action == "sparkle":
         # The local Xcode phase never uses distribution credentials.
         for target in sparkle_components(args.path):
@@ -163,5 +230,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except ValueError as error:
+    except (ValueError, tarfile.TarError, KeyError) as error:
         raise SystemExit(f"distribution: {error}") from None

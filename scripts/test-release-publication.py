@@ -150,7 +150,10 @@ class PublicationTests(unittest.TestCase):
         self.latest = None
         self.fail_upload = None
         self.generated_archives = []
+        self.generated_notes = []
         self.calls = []
+        self.commit = "a" * 40
+        self.tag_commit = self.commit
 
     def metadata(self):
         return dict(self.release, assets=[{"name": name, "state": "uploaded"} for name in self.remote])
@@ -163,6 +166,13 @@ class PublicationTests(unittest.TestCase):
             raise AssertionError("The REST tag lookup cannot retrieve drafts")
         if args[1].endswith("/latest"):
             return self.latest
+        if "/git/ref/tags/" in args[1]:
+            return {"object": {"type": "tag", "sha": "c" * 40}}
+        if "/git/tags/" in args[1]:
+            return {"object": {"type": "commit", "sha": self.tag_commit}}
+        if kwargs.get("method") == "PATCH":
+            self.calls.append(("record-distribution",))
+            self.release.update(kwargs["payload"])
         return self.metadata()
 
     def run_command(self, command, **kwargs):
@@ -196,7 +206,19 @@ class PublicationTests(unittest.TestCase):
         self.assertFalse(list(directory.glob("*.zip")))
         archive = directory / self.name
         self.generated_archives.append(archive.read_bytes())
+        self.generated_notes.append(event["release"]["body"])
         (directory / "appcast.xml").write_bytes(b"synthetic signed feed")
+
+    def draft(self):
+        return publication.Draft(self.release["tag_name"], self.commit, "3", os.environ["KEELOCKER_DISTRIBUTION"])
+
+    def prepare(self):
+        with patch.object(publication, "gh_json", side_effect=self.gh):
+            return self.draft().prepare()
+
+    def run_publish(self):
+        draft = self.draft()
+        publication.publish(self.local, self.directory / "tools", draft, draft.prepare())
 
     def publish(self):
         with patch.object(publication, "gh_json", side_effect=self.gh), \
@@ -206,7 +228,7 @@ class PublicationTests(unittest.TestCase):
              patch.object(publication.channels, "publish"), \
              patch.object(publication.feed, "verify"), \
              patch.object(publication.feed, "validate_feed", return_value="signature"):
-            publication.publish(self.local, self.directory / "tools", self.release["tag_name"])
+            self.run_publish()
 
     def test_fresh_draft_is_published_only_after_all_assets_are_read_back(self):
         self.publish()
@@ -219,10 +241,57 @@ class PublicationTests(unittest.TestCase):
         expected = "".join(f"{hashlib.sha256(self.remote[name]).hexdigest()}  {name}\n"
                            for name in (self.name, self.zip_name))
         self.assertEqual(self.remote["SHA256SUMS.txt"], expected.encode())
+        uploads = [i for i, call in enumerate(self.calls) if call[:3] == ("gh", "release", "upload")]
+        self.assertLess(self.calls.index(("record-distribution",)), min(uploads))
+        self.assertEqual(self.generated_notes, ["Signed updates"])
+
+    def test_zip_only_retry_cannot_switch_to_adhoc(self):
+        with patch.dict(os.environ, KEELOCKER_DISTRIBUTION="developer-id",
+                        KEELOCKER_SIGN_IDENTITY="Developer ID Application: Example (123456789A)"):
+            self.fail_upload = self.name
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.publish()
+        self.assertEqual(set(self.remote), {self.zip_name})
+        self.fail_upload = None
+        with self.assertRaisesRegex(ValueError, "distribution or candidate commit"):
+            self.publish()
+        self.assertTrue(self.release["draft"])
+        self.assertEqual(set(self.remote), {self.zip_name})
+
+    def test_prepare_rejects_moved_tag_and_legacy_assets_without_mode(self):
+        self.remote[self.zip_name] = self.extension
+        with self.assertRaisesRegex(ValueError, "no distribution record"):
+            self.prepare()
+        self.remote.clear()
+        self.assertFalse(self.prepare())
+        self.commit = "b" * 40
+        with self.assertRaisesRegex(ValueError, "candidate commit"):
+            self.prepare()
+
+    def test_retry_can_publish_an_existing_dmg_without_a_local_app_or_image(self):
+        self.assertFalse(self.prepare())
+        self.remote[self.name] = b"already uploaded"
+        (self.local / self.name).unlink()
+        shutil.rmtree(self.local / "KeeLocker.app")
+        self.assertTrue(self.prepare())
+        self.publish()
+        self.assertFalse(self.release["draft"])
+        self.assertEqual(self.generated_archives, [b"already uploaded"])
+
+    def test_tag_move_during_publication_keeps_the_release_draft(self):
+        generate = self.generate
+
+        def move_tag(*args):
+            generate(*args)
+            self.tag_commit = "b" * 40
+
+        self.generate = move_tag
+        with self.assertRaisesRegex(ValueError, "no longer points"):
+            self.publish()
+        self.assertTrue(self.release["draft"])
 
     def test_developer_id_retry_rechecks_uploaded_bytes_before_sparkle_or_upload(self):
         name = "Developer ID Application: Example (123456789A)"
-        self.remote[self.name] = b"existing ad-hoc image"
 
         def reject(archive, identity):
             self.assertEqual(archive.read_bytes(), self.remote[self.name])
@@ -230,9 +299,11 @@ class PublicationTests(unittest.TestCase):
             raise ValueError("missing ticket")
 
         self.verify_dmg.side_effect = reject
-        with patch.dict(os.environ, KEELOCKER_DISTRIBUTION="developer-id", KEELOCKER_SIGN_IDENTITY=name), \
-             self.assertRaisesRegex(ValueError, "missing ticket"):
-            self.publish()
+        with patch.dict(os.environ, KEELOCKER_DISTRIBUTION="developer-id", KEELOCKER_SIGN_IDENTITY=name):
+            self.prepare()
+            self.remote[self.name] = b"existing ad-hoc image"
+            with self.assertRaisesRegex(ValueError, "missing ticket"):
+                self.publish()
         self.assertFalse(self.generated_archives)
         self.assertTrue(self.release["draft"])
         self.assertEqual(set(self.remote), {self.name})
@@ -284,6 +355,7 @@ class PublicationTests(unittest.TestCase):
         self.assertFalse(self.remote)
 
     def test_mismatched_existing_zip_stops_before_further_uploads(self):
+        self.prepare()
         self.remote[self.zip_name] = b"another build"
         with self.assertRaisesRegex(ValueError, "differs from verified content"):
             self.publish()
@@ -333,6 +405,7 @@ class PublicationTests(unittest.TestCase):
         self.assertFalse(self.release["draft"])
 
     def test_bad_existing_checksum_does_not_publish_or_replace_archive(self):
+        self.prepare()
         self.remote[self.name] = b"already uploaded"
         self.remote["SHA256SUMS.txt"] = b"bad checksum"
         before = dict(self.remote)
@@ -342,6 +415,7 @@ class PublicationTests(unittest.TestCase):
         self.assertTrue(self.release["draft"])
 
     def test_an_existing_complete_feed_is_verified_and_reused(self):
+        self.prepare()
         self.remote[self.name] = b"existing archive"
         digest = hashlib.sha256(self.remote[self.name]).hexdigest()
         self.remote[self.zip_name] = self.extension
@@ -374,7 +448,7 @@ class PublicationTests(unittest.TestCase):
                  patch.object(publication.feed, "generate", side_effect=self.generate), \
                  patch.object(publication.feed, "verify"), \
                  patch.object(publication.channels, "prepare", return_value={"content": b"signed"}):
-                publication.publish(self.local, self.directory / "tools", "v0.1.0")
+                self.run_publish()
         self.assertEqual(observed, [False])
 
     def test_channel_preparation_failure_leaves_release_draft(self):
@@ -383,7 +457,7 @@ class PublicationTests(unittest.TestCase):
              patch.object(publication.subprocess, "run", side_effect=self.run_command), \
              patch.object(publication.feed, "generate", side_effect=self.generate), \
              self.assertRaises(ValueError):
-            publication.publish(self.local, self.directory / "tools", "v0.1.0")
+            self.run_publish()
         self.assertTrue(self.release["draft"])
         self.assertFalse(self.remote)
 
@@ -395,7 +469,7 @@ class PublicationTests(unittest.TestCase):
              patch.object(publication.feed, "verify"), \
              patch.object(publication.channels, "prepare"), \
              self.assertRaises(RuntimeError):
-            publication.publish(self.local, self.directory / "tools", "v0.1.0")
+            self.run_publish()
         self.assertFalse(self.release["draft"])
         before = dict(self.remote)
         with patch.object(publication, "gh_json", side_effect=self.gh), \

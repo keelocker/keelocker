@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -14,6 +15,7 @@ sys.dont_write_bytecode = True
 import distribution as dist
 
 NAME = "Developer ID Application: Example (123456789A)"
+SUBMISSION = "b319fb31-49b8-4b5a-8ec9-000948db1f4c"
 DEVELOPER = {"KEELOCKER_DISTRIBUTION": "developer-id", "KEELOCKER_SIGN_IDENTITY": NAME,
              "KEELOCKER_NOTARY_PROFILE": "test-profile"}
 
@@ -56,11 +58,33 @@ class VersionTests(unittest.TestCase):
 
 
 class RunnerTests(unittest.TestCase):
+    def test_app_transfer_checks_revision_and_preserves_framework_links(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "source"
+            app = source / "KeeLocker.app"
+            app.mkdir(parents=True)
+            (app / "Current").symlink_to("B")
+            (app / "B").mkdir()
+            revision = source / "source-revision.txt"
+            commit = "a" * 40
+            revision.write_text(commit + "\n")
+            archive = root / "app.tar"
+            with tarfile.open(archive, "w") as bundle:
+                bundle.add(revision, arcname=revision.name)
+                bundle.add(app, arcname=app.name)
+            with self.assertRaisesRegex(ValueError, "different commit"):
+                dist.unpack_app(archive, "b" * 40)
+            self.assertFalse((root / app.name).exists())
+            dist.unpack_app(archive, commit)
+            self.assertTrue((root / app.name / "Current").is_symlink())
+            self.assertTrue((root / app.name / "Current").is_dir())
+
     def test_ephemeral_runner_cleans_up_on_success_and_failure(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             # Isolate PATH so these tests cannot use the host Keychain or Apple services.
-            for tool in ("bash", "base64", "mktemp", "rm", "touch"):
+            for tool in ("bash", "base64", "dirname", "mktemp", "rm", "touch"):
                 (root / tool).symlink_to(shutil.which(tool))
             for name, body in {
                 "openssl": "echo temporary",
@@ -70,8 +94,12 @@ class RunnerTests(unittest.TestCase):
                 tool = root / name
                 tool.write_text("#!/bin/bash\n" + body + "\n")
                 tool.chmod(0o700)
+            trusted = root / "trusted"
+            trusted.mkdir()
+            shutil.copy(dist.ROOT / "scripts/package-developer-id.sh", trusted)
             (root / "scripts").mkdir()
-            (root / "scripts/release.sh").write_text("""
+            (root / "scripts/release.sh").write_text("exit 99\n")
+            (trusted / "release.sh").write_text("""
                 [[ "$1" == package && "$2" == test.app ]] || exit 20
                 [[ "$KEELOCKER_DISTRIBUTION" == developer-id && -n "$KEELOCKER_NOTARY_PROFILE" ]] || exit 21
                 [[ -z "$DEVELOPER_ID_P12_PASSWORD$DEVELOPER_ID_P12_BASE64$NOTARY_KEY_BASE64" ]] || exit 22
@@ -83,7 +111,7 @@ class RunnerTests(unittest.TestCase):
                             DEVELOPER_ID_P12_BASE64="YQ==", DEVELOPER_ID_P12_PASSWORD="fake-secret",
                             NOTARY_KEY_BASE64="Yg==", NOTARY_KEY_ID="test", NOTARY_ISSUER_ID="test")
             for code in (0, 12):
-                result = subprocess.run(["/bin/bash", dist.ROOT / "scripts/package-developer-id.sh", "test.app"],
+                result = subprocess.run(["/bin/bash", trusted / "package-developer-id.sh", "test.app"],
                                         cwd=temp, env=dict(settings, RESULT=str(code)), capture_output=True, text=True)
                 self.assertEqual(result.returncode, code, result.stderr)
                 self.assertNotIn("fake-secret", result.stdout + result.stderr)
@@ -122,7 +150,9 @@ class DistributionTests(unittest.TestCase):
         if args[0] == "lipo":
             stdout = b"x86_64 arm64"
         elif args[:3] == ("xcrun", "notarytool", "submit"):
-            stdout = json.dumps({"status": self.status}).encode()
+            stdout = json.dumps({"id": SUBMISSION}).encode()
+        elif args[:3] == ("xcrun", "notarytool", "wait"):
+            stdout = json.dumps({"id": SUBMISSION, "status": self.status}).encode()
         elif "--entitlements" in args and "--display" in args:
             stdout = self.entitlements
         elif "--display" in args:
@@ -176,9 +206,10 @@ class DistributionTests(unittest.TestCase):
         commands = [c.args for c in self.run_tool.call_args_list]
         self.assertIn(NAME, commands[0])
         submission = next(c for c in commands if "submit" in c)
-        self.assertIn("--wait", submission)
+        wait = next(c for c in commands if "wait" in c)
+        self.assertIn(SUBMISSION, wait)
         self.assertIn("test-profile", submission)
-        self.assertEqual([c[2] for c in commands if c[0] == "xcrun"], ["submit", "staple", "validate"])
+        self.assertEqual([c[2] for c in commands if c[0] == "xcrun"], ["submit", "wait", "staple", "validate"])
         self.assertEqual([c[-1] for c in commands if c[0] == "spctl"], [self.dmg, self.app])
 
     def test_nonaccepted_zero_exit_never_staples(self):
@@ -186,6 +217,22 @@ class DistributionTests(unittest.TestCase):
             self.status = status
             with self.subTest(status=status), self.assertRaises(ValueError):
                 dist.finish_dmg(self.dmg, NAME)
+        self.assertFalse(any("staple" in c.args for c in self.run_tool.call_args_list))
+
+    def test_failed_submission_preserves_only_safe_diagnostics(self):
+        report = {"status": "Invalid",
+                  "message": "This diagnostic field must not appear in the report"}
+
+        def fail_submit(*args):
+            if "wait" in args:
+                raise subprocess.CalledProcessError(1, args, output=json.dumps(report).encode())
+            return self.command(*args)
+
+        self.run_tool.side_effect = fail_submit
+        with self.assertRaises(subprocess.CalledProcessError):
+            dist.finish_dmg(self.dmg, NAME)
+        self.assertEqual(json.loads((self.dmg.parent / "notarization.json").read_text()),
+                         {"id": SUBMISSION, "status": "Invalid", "exit_code": 1})
         self.assertFalse(any("staple" in c.args for c in self.run_tool.call_args_list))
 
     def test_apple_tool_errors_abort_packaging(self):

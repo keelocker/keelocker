@@ -123,9 +123,12 @@ channel feed publication** enabled for the same published tag. See [updates](upd
 The feed uses version-tagged URLs and embeds the draft's notes. Both modes
 require the existing Actions secret `SPARKLE_PRIVATE_KEY`. See [updates](updates.md).
 
-Select **Distribution** explicitly and keep it unchanged on draft retries.
+Select **Distribution** explicitly. The workflow records the mode and the tag's
+commit in a hidden comment at the start of the draft notes before any upload.
+Keep that comment intact. A retry with another mode or commit stops before
+building. Drafts with existing files and no comment require maintainer inspection.
 For **developer-id**, review both the tag and workflow revision before dispatch.
-The tag must support `compile` and Developer ID packaging. Configure the Actions
+Configure the Actions
 variable `KEELOCKER_SIGN_IDENTITY` with the full name above. Use trusted secret
 entry for these Actions secrets, never repository files or logs.
 
@@ -134,9 +137,17 @@ entry for these Actions secrets, never repository files or logs.
 - `NOTARY_KEY_BASE64`, `NOTARY_KEY_ID` and `NOTARY_ISSUER_ID` supply the base64
   private `.p8` file, key ID and issuer ID of an App Store Connect team API key.
 
-The hosted runner compiles before importing credentials into a temporary
-Keychain. The packaging step removes private files and deletes the Keychain
-on exit. Ad-hoc builds and channel-only retries skip Apple credential setup.
+Compilation, packaging and publishing run in separate jobs. The packaging
+runner downloads the immutable build artifact, checks its commit and uses the
+reviewed workflow's scripts. It reads the tag's bundle metadata as data. The
+Developer ID step imports its credentials into a temporary Keychain, removes
+the private files and deletes the Keychain on exit. Ad-hoc builds and
+channel-only retries skip Apple credential setup.
+
+For a Developer ID run, check the `notarization-report` workflow artifact and
+the signing step log. The report records the status, the ID when Apple returns
+one, and the exit code. It is saved after failures as well. Use the submission
+ID to retrieve Apple's full log from a Mac with the appropriate Keychain profile.
 
 The app also bundles `Contents/Helpers/keelocker-browser-host` and
 `Resources/browser-identity.json`. The protocol library links statically; the
@@ -161,8 +172,10 @@ For new tags the workflow checks the release label against the first version
 heading in the tagged changelog and the numeric build against Xcode. It uses
 the workflow's repository token for the
 asset upload and final publication. It does not create release drafts or replace
-assets. A rerun reuses the uploaded DMG and requires an existing Chromium ZIP to
-match the rebuild byte for byte. Checksum or feed mismatches and changed notes
+assets. If a complete DMG is already uploaded, a new run skips app compilation,
+signing and notarization. The publisher downloads and verifies the exact DMG
+before signing for Sparkle. An existing Chromium ZIP must match its rebuild
+byte for byte. Checksum or feed mismatches and changed notes
 require inspection. Starting this workflow authorizes publication of that
 specific draft. Creating a draft, commit or pull request does not publish anything.
 
