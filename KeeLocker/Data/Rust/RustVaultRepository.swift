@@ -299,7 +299,8 @@ final class RustVaultRepository: VaultRepository {
                 case .saveAs(let url):
                     do { try session.saveAs(path: url.path) }
                     catch CoreError.WriteFailed { saveFailure = .writeFailed }
-                case .putAttachment(let id, let name, let data): try session.putAttachment(entry: id.uuidString, name: name, data: data)
+                case .putAttachment(let id, let name, let data, _):
+                    try session.putAttachment(entry: id.uuidString, name: name, data: data)
                 case .deleteAttachment(let id, let name): try session.deleteAttachment(entry: id.uuidString, name: name)
                 }
                 switch command {

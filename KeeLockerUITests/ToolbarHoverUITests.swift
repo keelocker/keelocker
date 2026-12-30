@@ -34,6 +34,70 @@ final class ToolbarHoverUITests: XCTestCase {
         XCTAssertTrue(app.buttons["sidebar.lock"].waitForExistence(timeout: 5))
     }
 
+    func testAttachmentConflictRetriesNameAndDismissesOnLock() throws {
+        useASCIIKeyboard()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("synthetic.kdbx")
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("KeeLockerTests/Fixtures/review-attachments.kdbx")
+        try FileManager.default.copyItem(at: fixture, to: source)
+        let file = directory.appendingPathComponent("a.bin")
+        try Data([1, 2]).write(to: file)
+        let app = XCUIApplication()
+        let lockID = UUID().uuidString
+        // The isolated lock notification is registered only in debug demo sessions.
+        app.launchArguments = ["--demo-vault", "--disable-updates", "--ignore-last-vault", "--disable-touch-id",
+                               "-automaticallyDownloadWebsiteIcons", "NO", "-ApplePersistenceIgnoreState", "YES"]
+        app.launchEnvironment["KEELOCKER_TEST_LOCK_ID"] = lockID
+        app.launch()
+        app.activate()
+        defer { app.terminate() }
+
+        func choose(_ url: URL) {
+            let open = app.buttons["OKButton"]
+            XCTAssertTrue(open.waitForExistence(timeout: 5))
+            app.typeKey("g", modifierFlags: [.command, .shift])
+            let path = app.textFields["PathTextField"]
+            XCTAssertTrue(path.waitForExistence(timeout: 3))
+            path.typeKey("a", modifierFlags: .command)
+            path.typeText(url.path)
+            path.typeKey(.return, modifierFlags: [])
+            let ready = expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: open)
+            wait(for: [ready], timeout: 5)
+            open.click()
+        }
+        XCTAssertTrue(app.buttons["Edit"].waitForExistence(timeout: 10))
+        app.typeKey("o", modifierFlags: .command)
+        choose(source)
+        let password = app.secureTextFields["Master Password"]
+        XCTAssertTrue(password.waitForExistence(timeout: 5))
+        password.typeText("fixture-password")
+        app.buttons["Unlock"].click()
+        let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "A,")).firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 15))
+        entry.rightClick()
+        app.windows.menuItems["Attachments & History…"].click()
+        let add = app.buttons["Add Attachment…"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        add.click()
+        choose(file)
+        XCTAssertTrue(app.dialogs.buttons["Replace"].waitForExistence(timeout: 5))
+        app.dialogs.buttons["Keep Both…"].click()
+        let name = app.textFields.matching(NSPredicate(format: "label == %@", "Attachment name")).firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 3))
+        name.typeKey("a", modifierFlags: .command)
+        name.typeText("b.bin")
+        app.dialogs.buttons["Add"].click()
+        XCTAssertTrue(app.staticTexts["This name is already in use. Enter a different name."].waitForExistence(timeout: 3))
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name("KeeLockerUITests.Lock." + lockID), object: nil, userInfo: nil, deliverImmediately: true)
+        XCTAssertTrue(app.staticTexts["KeeLocker is locked"].waitForExistence(timeout: 5))
+        XCTAssertFalse(name.exists)
+        XCTAssertEqual(try Data(contentsOf: source), try Data(contentsOf: fixture))
+    }
+
     func testAutoLockDismissesTagDialog() {
         let app = XCUIApplication()
         let preferences = isolateSidebarPreferences(for: app)

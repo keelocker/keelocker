@@ -1,5 +1,11 @@
 use crate::CoreError;
 
+pub(crate) fn is_xml_10_text(text: &str) -> bool {
+    text.chars().all(|c| {
+        matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}')
+    })
+}
+
 // keepass-rs does not retain arbitrary XML extensions. Refuse these documents
 // instead of silently dropping fields on a later save. This is schema validation,
 // not a KDBX parser: decryption and XML extraction belong to keepass-rs.

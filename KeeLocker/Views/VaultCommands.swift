@@ -2,8 +2,118 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-enum AttachmentImport {
-    static let maximumBytes = 64 * 1024 * 1024
+@MainActor
+struct AttachmentImport {
+    nonisolated static let maximumBytes = 64 * 1024 * 1024
+    private let store: VaultStore
+    private let id: UUID
+    private let session: UUID
+    private let revision: UUID
+    private let inspection: UUID
+
+    init(store: VaultStore, id: UUID) {
+        self.store = store
+        self.id = id
+        session = store.sessionID
+        revision = store.snapshotRevision
+        inspection = store.inspectionRevision
+    }
+
+    var isCurrent: Bool {
+        !Task.isCancelled && store.sessionID == session && store.snapshotRevision == revision &&
+            store.inspectionRevision == inspection && store.inspectedEntryID == id &&
+            !store.isBusy && !store.hasDraft && store.canEditEntry(id: id)
+    }
+
+    struct Destination {
+        let name: String
+        let replacing: Bool
+    }
+
+    func resolve(_ name: String, present: (NSAlert) -> NSApplication.ModalResponse) -> Destination? {
+        guard isCurrent, let entry = store.items.first(where: { $0.id == id }) else { return nil }
+        let names = entry.attachments.map(\.name)
+        let matches = names.filter { $0 == name }
+        guard !matches.isEmpty else {
+            return Destination(name: name, replacing: false)
+        }
+        // Several byte-distinct KDBX keys can compare equal in Swift.
+        let target = matches.count == 1 ? matches.first : nil
+        let alert = NSAlert()
+        alert.messageText = "“\(name)” is already attached to this entry."
+        alert.informativeText = target == nil
+            ? "Several attachments match this name. Choose a new name to keep all files."
+            : "Replacing it saves the vault immediately. The previous file may be lost if history is limited or disabled."
+        alert.addButton(withTitle: "Keep Both…")
+        alert.addButton(withTitle: "Cancel")
+        if target != nil { alert.addButton(withTitle: "Replace").hasDestructiveAction = true }
+        let response = present(alert)
+        guard isCurrent else { return nil }
+        switch response {
+        case .alertFirstButtonReturn:
+            guard let other = newName(for: name, excluding: Set(names), present: present) else { return nil }
+            return Destination(name: other, replacing: false)
+        case .alertThirdButtonReturn:
+            guard let target else { return nil }
+            return Destination(name: target, replacing: true)
+        default: return nil
+        }
+    }
+
+    func perform(_ url: URL, as destination: Destination, read: (URL) async throws -> Data = { url in
+        let reader = Task.detached { try AttachmentImport.load(url) }
+        return try await withTaskCancellationHandler { try await reader.value } onCancel: { reader.cancel() }
+    }) async throws {
+        guard isCurrent else { return }
+        let data: Data
+        do { data = try await read(url) }
+        catch {
+            guard isCurrent else { return }
+            throw error
+        }
+        guard isCurrent else { return }
+        store.run(.putAttachment(id, destination.name, data, replacing: destination.replacing), session: session)
+        await store.waitForOperation()
+    }
+
+    private func newName(for name: String, excluding names: Set<String>,
+                         present: (NSAlert) -> NSApplication.ModalResponse) -> String? {
+        let stem = (name as NSString).deletingPathExtension
+        let suffix = name.dropFirst(stem.count)
+        var number = 2
+        var candidate = "\(stem) \(number)\(suffix)"
+        while names.contains(candidate) {
+            number += 1
+            candidate = "\(stem) \(number)\(suffix)"
+        }
+        var message = "Enter a different name for the new attachment."
+        while isCurrent {
+            let alert = NSAlert()
+            alert.messageText = "Keep Both Attachments"
+            alert.informativeText = message
+            let field = NSTextField(string: candidate)
+            field.frame = NSRect(x: 0, y: 0, width: 280, height: 24)
+            field.setAccessibilityLabel("Attachment name")
+            alert.accessoryView = field
+            alert.window.initialFirstResponder = field
+            alert.addButton(withTitle: "Add")
+            alert.addButton(withTitle: "Cancel")
+            guard present(alert) == .alertFirstButtonReturn, isCurrent else { return nil }
+            candidate = field.stringValue
+            if candidate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                candidate == "." || candidate == ".." ||
+                candidate.unicodeScalars.contains(where: { $0 == "/" || $0.properties.generalCategory == .control }) {
+                message = "Enter a filename without slashes or control characters."
+            } else if candidate.unicodeScalars.contains(where: { $0.value == 0xfffe || $0.value == 0xffff }) {
+                message = "This name contains characters that can’t be stored in a KeePass vault."
+            } else if names.contains(candidate) {
+                message = "This name is already in use. Enter a different name."
+            } else {
+                return candidate
+            }
+        }
+        return nil
+    }
 
     enum Failure: Error {
         case unsupportedFile, tooLarge
@@ -16,7 +126,7 @@ enum AttachmentImport {
         }
     }
 
-    static func load(_ url: URL, limit: Int = maximumBytes) throws -> Data {
+    nonisolated static func load(_ url: URL, limit: Int = maximumBytes) throws -> Data {
         do { return try BoundedFileRead.load(url, limit: limit) }
         catch BoundedFileRead.Failure.tooLarge { throw Failure.tooLarge }
         catch BoundedFileRead.Failure.unsupportedFile { throw Failure.unsupportedFile }
@@ -318,24 +428,23 @@ struct EntryFilesAndHistory: View {
     }
 
     private func add() {
-        let session = store.sessionID
+        let request = AttachmentImport(store: store, id: id)
+        guard !working, request.isCurrent else { return }
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        guard VaultDialogs.run(panel) == .OK, let url = panel.url else { return }
-        guard !store.isLocked, store.sessionID == session, store.inspectedEntryID == id else { return }
+        // Run native alerts from the button action so the main queue can deliver
+        // lock notifications during AppKit's nested modal event loop.
+        guard VaultDialogs.run(panel) == .OK, let url = panel.url,
+              let destination = request.resolve(url.lastPathComponent, present: VaultDialogs.present) else { return }
         working = true
         importFailure = nil
         fileTask = Task {
-            defer { working = false }
+            defer { working = false; fileTask = nil }
             do {
-                let data = try await Task.detached { try AttachmentImport.load(url) }.value
-                guard !Task.isCancelled, !store.isLocked, store.sessionID == session,
-                      store.inspectedEntryID == id else { return }
-                store.run(.putAttachment(id, url.lastPathComponent, data), session: session)
-                await store.waitForOperation()
+                try await request.perform(url, as: destination)
             } catch {
-                guard !Task.isCancelled, store.sessionID == session, store.inspectedEntryID == id else { return }
+                guard request.isCurrent else { return }
                 importFailure = (error as? AttachmentImport.Failure)?.message ?? VaultFailure.failedToReadFile.message
             }
         }

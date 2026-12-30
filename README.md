@@ -82,8 +82,10 @@ See [Session Quick Unlock](docs/touch-id.md) for the protection model and limits
   The interoperability tests cover AES-256/ChaCha20, AES-KDF/Argon2d/Argon2id,
   protected values and key files.
 - Edit entries, nested groups, tags and protected custom fields. Add, replace,
-  delete and export attachments; inspect entry history. Empty groups can be
-  deleted. Entry deletion honors the vault's recycle-bin setting. Enabled
+  delete and export attachments; inspect entry history. If the name is taken,
+  choose **Keep Both…** to name the new attachment, **Replace** to overwrite
+  the old one, or **Cancel** to leave the vault unchanged.
+- Delete empty groups. Entry deletion honors the vault's recycle-bin setting. Enabled
   deletion moves the entry to Recycle Bin, where Restore returns it to its old
   group or the root. Delete Permanently requires a separate confirmation and
   records a tombstone. A vault with its recycle bin disabled requires an explicit
