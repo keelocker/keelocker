@@ -104,8 +104,173 @@ struct OneTimePassword: Hashable, Sendable, Codable {
 }
 
 extension VaultItem {
+    struct CustomFieldContent: Hashable, Sendable {
+        let name: String
+        let value: String
+        let isSensitive: Bool
+    }
+
+    struct SecretContentVersion: Hashable, Sendable {
+        let id: UUID
+        let isRedacted: Bool
+        let modifiedAt: Date
+        let protectedStandardFields: Set<StandardField>
+        let title: String
+        let username: String
+        let password: String
+        let website: String
+        let notes: String
+        let customFields: [CustomFieldContent]
+    }
+
+    static let protectedTitlePlaceholder = "Protected login"
+    static let protectedWebsiteIconName = "Website icon"
+    static let secretMask = "••••••••••••••••••••"
+    static let compactSecretMask = "••••••••••"
+
+    var secretContentVersion: SecretContentVersion {
+        SecretContentVersion(
+            id: id,
+            isRedacted: isRedacted,
+            modifiedAt: modifiedAt,
+            protectedStandardFields: protectedStandardFields,
+            title: title,
+            username: username,
+            password: password,
+            website: website,
+            notes: notes,
+            customFields: customFields.map {
+                CustomFieldContent(name: $0.name, value: $0.value, isSensitive: $0.isSensitive)
+            }
+        )
+    }
+
+    static func sanitizedCustomIcons(
+        _ icons: [VaultCustomIcon],
+        for entries: [VaultItem]
+    ) -> [VaultCustomIcon] {
+        struct IconHostKey: Hashable {
+            let iconID: UUID
+            let host: String
+        }
+        var protectedHosts: Set<IconHostKey> = []
+        var publicHosts: Set<IconHostKey> = []
+        for entry in entries {
+            let iconID: UUID?
+            switch entry.icon {
+            case .custom(let icon), .imported(let icon): iconID = icon.id
+            case .builtIn, nil: iconID = nil
+            }
+            guard let iconID else { continue }
+            var hosts: [String] = []
+            if let originHost = entry.websiteIconOrigin?.host?.lowercased() {
+                hosts.append(originHost)
+            }
+            if let websiteHost = FaviconDownloader.origin(for: entry.website)?.host?.lowercased() {
+                hosts.append(websiteHost)
+            }
+            let isProtected = entry.isStandardFieldProtected(.website)
+            for host in hosts {
+                let key = IconHostKey(iconID: iconID, host: host)
+                if isProtected { protectedHosts.insert(key) }
+                else { publicHosts.insert(key) }
+            }
+        }
+        return icons.map { icon in
+            let normalized = icon.name
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+                .lowercased()
+            let key = IconHostKey(iconID: icon.id, host: normalized)
+            guard protectedHosts.contains(key), !publicHosts.contains(key) else { return icon }
+            return VaultCustomIcon(id: icon.id, name: protectedWebsiteIconName, data: icon.data)
+        }
+    }
+
+    func isStandardFieldProtected(_ field: StandardField) -> Bool {
+        field == .password || protectedStandardFields.contains(field)
+    }
+
+    func isStandardFieldRedacted(_ field: StandardField) -> Bool {
+        isRedacted && isStandardFieldProtected(field)
+    }
+
+    var displayTitle: String {
+        isStandardFieldProtected(.title) ? Self.protectedTitlePlaceholder : title
+    }
+
+    func displayedUsernameInList(concealUsernames: Bool) -> String {
+        if isStandardFieldProtected(.username) {
+            return (isRedacted || !username.isEmpty) ? Self.compactSecretMask : "No username"
+        }
+        guard !username.isEmpty else { return "No username" }
+        return concealUsernames ? Self.compactSecretMask : username
+    }
+
+    var searchableTextValues: [String] {
+        var values: [String] = []
+        if !isStandardFieldProtected(.title) { values.append(title) }
+        if !isStandardFieldProtected(.username) { values.append(username) }
+        if !isStandardFieldProtected(.website) { values.append(website) }
+        values.append(group.rawValue)
+        if !isStandardFieldProtected(.notes) { values.append(notes) }
+        values.append(contentsOf: tags)
+        values.append(contentsOf: customFields.filter { !$0.isSensitive }.map(\.value))
+        return values
+    }
+
+    func displayedValue(for field: StandardField, revealed: Bool) -> String {
+        let rawValue: String
+        let emptyLabel: String
+        switch field {
+        case .title:
+            rawValue = title
+            emptyLabel = "No title"
+        case .username:
+            rawValue = username
+            emptyLabel = "No username"
+        case .password:
+            rawValue = password
+            emptyLabel = "No password"
+        case .website:
+            rawValue = website
+            emptyLabel = ""
+        case .notes:
+            rawValue = notes
+            emptyLabel = ""
+        }
+        guard isStandardFieldProtected(field) else {
+            return rawValue.isEmpty ? emptyLabel : rawValue
+        }
+        guard !isRedacted else { return Self.secretMask }
+        if rawValue.isEmpty { return emptyLabel }
+        return revealed ? rawValue : Self.secretMask
+    }
+
+    func canRevealOrCopy(_ field: StandardField) -> Bool {
+        guard !isStandardFieldRedacted(field) else { return false }
+        switch field {
+        case .title: return !title.isEmpty
+        case .username: return !username.isEmpty
+        case .password: return !password.isEmpty
+        case .website: return !website.isEmpty
+        case .notes: return !notes.isEmpty
+        }
+    }
+
+    func displayedValue(for field: CustomField, revealed: Bool) -> String {
+        guard field.isSensitive else { return field.value }
+        guard !isRedacted else { return Self.secretMask }
+        if field.value.isEmpty { return "" }
+        return revealed ? field.value : Self.secretMask
+    }
+
+    func canRevealOrCopy(_ field: CustomField) -> Bool {
+        !(isRedacted && field.isSensitive) && !field.value.isEmpty
+    }
+
     var needsWebsiteIcon: Bool {
-        guard !isIconModified, !hasExplicitIcon else { return false }
+        guard !isIconModified, !hasExplicitIcon, !isStandardFieldProtected(.website) else { return false }
         if let websiteIconOrigin {
             guard let current = FaviconDownloader.origin(for: website) else { return false }
             return current != websiteIconOrigin

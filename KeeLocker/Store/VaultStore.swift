@@ -239,8 +239,7 @@ final class VaultStore: ObservableObject {
 
         let query = trimmedQuery.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
         return scopedItems.filter { item in
-            ([item.title, item.username, item.website, item.group.rawValue, item.notes]
-                + item.tags + item.customFields.filter { !$0.isSensitive }.map(\.value))
+            item.searchableTextValues
                 .joined(separator: " ")
                 .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
                 .contains(query)
@@ -809,12 +808,12 @@ final class VaultStore: ObservableObject {
         func permitted() -> Bool {
             session == generation && revision == snapshotRevision && !isLocked && !isBusy && !isDirty &&
                 !hasDraft && operationFailure == nil && inspectedEntryID == nil && !isInspectingBackups &&
-                activeItems.contains { $0.id == id && !$0.protectedStandardFields.contains(.website) &&
+                activeItems.contains { $0.id == id && !$0.isStandardFieldProtected(.website) &&
                     BrowserOrigin.canonical($0.website) == origin }
         }
         guard permitted(), let repository else { return nil }
         guard let entry = try? await repository.entry(id), !Task.isCancelled,
-              permitted(), entry.id == id, !entry.isRedacted, !entry.protectedStandardFields.contains(.website),
+              permitted(), entry.id == id, !entry.isRedacted, !entry.isStandardFieldProtected(.website),
               BrowserOrigin.canonical(entry.website) == origin else { return nil }
         return entry
     }
@@ -826,7 +825,7 @@ final class VaultStore: ObservableObject {
         recycledGroupIDs = vault.recycledGroupIDs
         recycleBinID = vault.recycleBinID.flatMap { recycledGroupIDs.contains($0) ? $0 : nil }
         recycleBinEnabled = vault.recycleBinEnabled
-        customIcons = vault.customIcons
+        customIcons = VaultItem.sanitizedCustomIcons(vault.customIcons, for: vault.entries)
         collapsedGroupIDs.formIntersection(Set(vault.groups.map(\.id)))
         items = vault.entries
         tagSummaries = VaultTagSummary.catalog(for: activeItems)

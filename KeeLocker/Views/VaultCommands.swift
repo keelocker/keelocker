@@ -348,7 +348,7 @@ struct EntryFilesAndHistory: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(entry?.title ?? "Entry").font(.headline)
+            Text(entry?.displayTitle ?? "Entry").font(.headline)
             Text("Attachments").fontWeight(.medium)
             ForEach(entry?.attachments ?? []) { attachment in
                 HStack {
@@ -375,7 +375,7 @@ struct EntryFilesAndHistory: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(versions.indices, id: \.self) { index in
-                        Button("\(versions[index].modifiedAt.formatted()) — \(versions[index].title)") { selectedVersion = index }
+                        Button("\(versions[index].modifiedAt.formatted()) — \(versions[index].displayTitle)") { selectedVersion = index }
                     }
                 }
             }.frame(maxHeight: 160)

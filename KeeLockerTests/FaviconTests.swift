@@ -683,6 +683,105 @@ final class FaviconTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: copy), external)
         store.lock()
     }
+
+    func testAutomaticIconDownloadSkipsProtectedWebsite() async throws {
+        var protectedEntry = VaultItem(
+            title: "Protected URL",
+            username: "user",
+            password: "synthetic-password",
+            website: "https://secret-host.example.test",
+            notes: "",
+            tags: [],
+            group: .personal,
+            iconName: "key.fill",
+            iconColor: .indigo,
+            modifiedAt: .now
+        )
+        protectedEntry.icon = .builtIn(0)
+        protectedEntry.protectedStandardFields = [.website]
+
+        let loader = IconTestLoader(icon: VaultCustomIcon(id: UUID(), name: "Synthetic", data: try image()))
+        let store = VaultStore(websiteIconLoader: { try await loader.load($0) })
+        store.use(MemoryVaultRepository(items: [protectedEntry]))
+        store.unlock()
+        await store.waitForUnlock()
+        store.setAutomaticIconDownloads(true)
+        await store.waitForAutomaticIcons()
+
+        let requests = await loader.requests
+        XCTAssertTrue(requests.isEmpty, "Automatic favicon download must never contact a protected URL")
+        XCTAssertFalse(protectedEntry.needsWebsiteIcon)
+    }
+
+    func testProtectedWebsiteIconCatalogUsesNeutralNameWithoutRenamingArbitraryIcons() async throws {
+        let secretIcon = VaultCustomIcon(id: UUID(), name: "secret-host.example.test", data: try image())
+        let arbitraryIcon = VaultCustomIcon(id: UUID(), name: "Company Logo", data: Data([0x89, 0x50, 0x4E, 0x47, 1]))
+        let sharedIcon = VaultCustomIcon(id: UUID(), name: "shared.example.test", data: Data([0x89, 0x50, 0x4E, 0x47, 2]))
+
+        var protectedSite = VaultItem(
+            title: "Protected Site",
+            username: "user",
+            password: "synthetic-password",
+            website: "https://secret-host.example.test/login",
+            notes: "",
+            tags: [],
+            group: .personal,
+            iconName: "key.fill",
+            iconColor: .indigo,
+            modifiedAt: .now
+        )
+        protectedSite.protectedStandardFields = [.website]
+        protectedSite.icon = .custom(secretIcon)
+        protectedSite.websiteIconOrigin = FaviconDownloader.origin(for: protectedSite.website)
+
+        var protectedWithArbitrary = VaultItem(
+            title: "Protected Arbitrary",
+            username: "user",
+            password: "synthetic-password",
+            website: "https://another-secret.example.test",
+            notes: "",
+            tags: [],
+            group: .personal,
+            iconName: "key.fill",
+            iconColor: .indigo,
+            modifiedAt: .now
+        )
+        protectedWithArbitrary.protectedStandardFields = [.website]
+        protectedWithArbitrary.icon = .custom(arbitraryIcon)
+
+        var publicShared = VaultItem(
+            title: "Public Shared",
+            username: "user",
+            password: "synthetic-password",
+            website: "https://shared.example.test",
+            notes: "",
+            tags: [],
+            group: .personal,
+            iconName: "key.fill",
+            iconColor: .indigo,
+            modifiedAt: .now
+        )
+        publicShared.icon = .custom(sharedIcon)
+
+        var protectedShared = protectedWithArbitrary
+        protectedShared.website = "https://shared.example.test/private"
+        protectedShared.icon = .custom(sharedIcon)
+
+        let sanitized = VaultItem.sanitizedCustomIcons(
+            [secretIcon, arbitraryIcon, sharedIcon],
+            for: [protectedSite, protectedWithArbitrary, publicShared, protectedShared]
+        )
+        XCTAssertEqual(sanitized.first { $0.id == secretIcon.id }?.name, VaultItem.protectedWebsiteIconName)
+        XCTAssertEqual(sanitized.first { $0.id == arbitraryIcon.id }?.name, "Company Logo")
+        XCTAssertEqual(sanitized.first { $0.id == sharedIcon.id }?.name, "shared.example.test")
+
+        let repository = MemoryVaultRepository(items: [protectedWithArbitrary])
+        var edited = protectedWithArbitrary
+        let downloaded = VaultCustomIcon(id: UUID(), name: "another-secret.example.test", data: Data([0x89, 0x50, 0x4E, 0x47, 9]))
+        edited.useWebsiteIcon(downloaded, origin: try XCTUnwrap(FaviconDownloader.origin(for: edited.website)))
+        let result = try await repository.execute(.updateEntry(edited))
+        XCTAssertEqual(result.vault.customIcons.first?.name, VaultItem.protectedWebsiteIconName)
+    }
 }
 
 private actor IconTestTransport {
