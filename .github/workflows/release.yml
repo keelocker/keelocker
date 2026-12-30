@@ -3,6 +3,12 @@ name: Release DMG
 "on":
   workflow_dispatch:
     inputs:
+      distribution:
+        description: Application signature and notarization (ignored for channel-only retries)
+        required: true
+        type: choice
+        options: [adhoc, developer-id]
+        default: adhoc
       tag:
         description: Leave blank to publish the only draft, or enter a tag. Required for channel retries.
         required: false
@@ -23,17 +29,24 @@ defaults:
   run:
     shell: bash
 
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+  RUSTUP_TOOLCHAIN: stable
+  KEELOCKER_RELEASE_ARCHS: arm64 x86_64
+  KEELOCKER_DISTRIBUTION: ${{ inputs.distribution }}
+
 jobs:
-  dmg:
-    name: Universal macOS DMG and Chromium extension
-    runs-on: macos-26
-    timeout-minutes: 45
+  prepare:
+    name: Resolve and prepare release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: write
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
-      RUSTUP_TOOLCHAIN: stable
-      KEELOCKER_RELEASE_ARCHS: arm64 x86_64
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      commit: ${{ steps.draft.outputs.commit }}
+      build: ${{ steps.draft.outputs.build }}
+      reuse-dmg: ${{ steps.draft.outputs.reuse-dmg }}
     steps:
       - name: Resolve release tag
         id: release
@@ -59,58 +72,218 @@ jobs:
                 else .[0].tag_name end')"
           fi
           if [[ ! "$TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]; then
-            echo "::error::Invalid release tag. Use a version such as 0.1.0-beta.6."
+            echo "::error::Invalid release tag. Expected X.Y.Z or X.Y.Z-beta.N."
             exit 1
           fi
           echo "Selected release $TAG"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
       - name: Check out the selected release tag
+        if: ${{ !inputs.refresh_channels }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/${{ steps.release.outputs.tag }}
+          path: candidate
           persist-credentials: false
-      - name: Load publishing tools from the selected workflow revision
+      - name: Load reviewed release tools
+        if: ${{ !inputs.refresh_channels }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
-          path: .release-tools
+          path: release-tools
           persist-credentials: false
-      - name: Resolve candidate version
-        run: |
-          label="${RELEASE_TAG#v}"
-          build_number="$(awk '/CURRENT_PROJECT_VERSION =/ { gsub(/;/, "", $3); versions[$3] = 1 } END { for (v in versions) { value = v; count++ } if (count != 1 || value !~ /^[1-9][0-9]*$/) exit 1; print value }' KeeLocker.xcodeproj/project.pbxproj)"
-          echo "KEELOCKER_RELEASE_LABEL=$label" >> "$GITHUB_ENV"
-          echo "KEELOCKER_BUILD_NUMBER=$build_number" >> "$GITHUB_ENV"
-          echo "KEELOCKER_RELEASE_OUTPUT=$RUNNER_TEMP/keelocker-release" >> "$GITHUB_ENV"
-      - name: Require selected Xcode
-        run: xcodebuild -version
-      - name: Require update signing key
+      - name: Record distribution and check for an uploaded DMG
+        if: ${{ !inputs.refresh_channels }}
+        id: draft
         env:
-          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
-        run: test -n "$SPARKLE_PRIVATE_KEY"
-      - name: Install Rust and both macOS targets
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export KEELOCKER_RELEASE_SOURCE="$GITHUB_WORKSPACE/candidate"
+          commit="$(git -C "$KEELOCKER_RELEASE_SOURCE" rev-parse HEAD)"
+          build="$(bash release-tools/scripts/release.sh metadata)"
+          reuse="$(python3 release-tools/scripts/publish-update.py --prepare --tag "$RELEASE_TAG" --commit "$commit" --build "$build")"
+          printf '%s\n' "commit=$commit" "build=$build" "reuse-dmg=$reuse" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build tagged app and extension
+    needs: prepare
+    if: ${{ !inputs.refresh_channels }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    outputs:
+      app: ${{ steps.app.outputs.artifact-id }}
+      extension: ${{ steps.extension.outputs.artifact-id }}
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      KEELOCKER_BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ needs.prepare.outputs.reuse-dmg == 'false' }}
+        with:
+          ref: ${{ github.sha }}
+          path: release-tools
+          persist-credentials: false
+      - name: Install Rust and fetch locked sources
+        if: ${{ needs.prepare.outputs.reuse-dmg == 'false' }}
+        working-directory: candidate
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin --target x86_64-apple-darwin
+          cargo fetch --locked
+      - name: Compile the app and archive it with its source revision
+        if: ${{ needs.prepare.outputs.reuse-dmg == 'false' }}
+        run: |
+          export KEELOCKER_RELEASE_SOURCE="$GITHUB_WORKSPACE/candidate"
+          export KEELOCKER_RELEASE_OUTPUT="$RUNNER_TEMP/compiled"
+          bash release-tools/scripts/release.sh compile
+          COPYFILE_DISABLE=1 tar -cf "$RUNNER_TEMP/compiled-app.tar" \
+            -C "$KEELOCKER_RELEASE_OUTPUT" source-revision.txt \
+            -C "$KEELOCKER_RELEASE_OUTPUT/DerivedData/Build/Products/Release" KeeLocker.app
+      - name: Transfer the unsigned app
+        if: ${{ needs.prepare.outputs.reuse-dmg == 'false' }}
+        id: app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compiled-app-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/compiled-app.tar
+          if-no-files-found: error
+          retention-days: 7
+      - name: Package Chromium extension
+        working-directory: candidate
+        run: python3 browser-extension/package-chrome.py --output "$RUNNER_TEMP/extension" --label "${RELEASE_TAG#v}"
+      - name: Transfer the Chromium ZIP
+        id: extension
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chromium-extension-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/extension/KeeLocker-Chromium-*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  package:
+    name: Package and verify DMG
+    needs: [prepare, build]
+    if: ${{ !inputs.refresh_channels && needs.prepare.outputs.reuse-dmg == 'false' }}
+    runs-on: macos-26
+    timeout-minutes: 60
+    outputs:
+      dmg: ${{ steps.dmg.outputs.artifact-id }}
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      KEELOCKER_BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
+      RELEASE_COMMIT: ${{ needs.prepare.outputs.commit }}
+      KEELOCKER_RELEASE_SOURCE: ${{ github.workspace }}/candidate
+    steps:
+      - name: Set packaging output path
+        run: echo "KEELOCKER_RELEASE_OUTPUT=$RUNNER_TEMP/packaged" >> "$GITHUB_ENV"
+      - name: Load reviewed packaging tools
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: release-tools
+          persist-credentials: false
+      - name: Load tagged metadata for bundle validation
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          path: candidate
+          persist-credentials: false
+      - name: Download the app from the build job
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.app }}
+          path: ${{ runner.temp }}/compiled
+      - name: Check the archive revision before signing
+        run: |
+          [[ "$(git -C "$KEELOCKER_RELEASE_SOURCE" rev-parse HEAD)" == "$RELEASE_COMMIT" ]]
+          python3 release-tools/scripts/distribution.py unpack-app "$RUNNER_TEMP/compiled/compiled-app.tar" --commit "$RELEASE_COMMIT"
+      - name: Build and inspect ad-hoc DMG
+        if: ${{ inputs.distribution == 'adhoc' }}
+        run: bash release-tools/scripts/release.sh package "$RUNNER_TEMP/compiled/KeeLocker.app"
+      - name: Sign, notarize and verify Developer ID DMG
+        if: ${{ inputs.distribution == 'developer-id' }}
+        env:
+          KEELOCKER_SIGN_IDENTITY: ${{ vars.KEELOCKER_SIGN_IDENTITY }}
+          DEVELOPER_ID_P12_BASE64: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          NOTARY_KEY_BASE64: ${{ secrets.NOTARY_KEY_BASE64 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: bash release-tools/scripts/package-developer-id.sh "$RUNNER_TEMP/compiled/KeeLocker.app"
+      - name: Save the notarization report
+        if: ${{ always() && inputs.distribution == 'developer-id' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notarization-report-${{ github.run_attempt }}
+          path: ${{ env.KEELOCKER_RELEASE_OUTPUT }}/notarization.json
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Transfer the verified image
+        id: dmg
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packaged-dmg-${{ github.run_attempt }}
+          path: ${{ env.KEELOCKER_RELEASE_OUTPUT }}/KeeLocker-*-universal.dmg
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Verify assets and publish release
+    needs: [prepare, build, package]
+    if: >-
+      ${{ !cancelled() && needs.prepare.result == 'success' &&
+        (inputs.refresh_channels || (needs.build.result == 'success' &&
+          (needs.prepare.outputs.reuse-dmg == 'true' || needs.package.result == 'success'))) }}
+    runs-on: macos-26
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - name: Set publishing paths
+        run: |
+          echo "KEELOCKER_RELEASE_OUTPUT=$RUNNER_TEMP/release" >> "$GITHUB_ENV"
+          echo "SPARKLE_TOOLS=$RUNNER_TEMP/publish-derived/SourcePackages/artifacts/sparkle/Sparkle/bin" >> "$GITHUB_ENV"
+      - name: Load reviewed publishing tools
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Resolve pinned Sparkle tools from the workflow revision
+        run: xcodebuild -resolvePackageDependencies -project KeeLocker.xcodeproj -scheme KeeLocker -derivedDataPath "$RUNNER_TEMP/publish-derived"
+      - name: Download the Chromium ZIP
         if: ${{ !inputs.refresh_channels }}
-        run: rustup toolchain install stable --profile minimal --target aarch64-apple-darwin --target x86_64-apple-darwin
-      - name: Fetch locked dependency sources for notices
-        if: ${{ !inputs.refresh_channels }}
-        run: cargo fetch --locked
-      - name: Build and inspect universal DMG
-        if: ${{ !inputs.refresh_channels }}
-        run: bash scripts/release.sh build
-      - name: Package Chromium extension from the release tag
-        if: ${{ !inputs.refresh_channels }}
-        run: python3 browser-extension/package-chrome.py --output "$KEELOCKER_RELEASE_OUTPUT" --label "$KEELOCKER_RELEASE_LABEL"
-      - name: Resolve pinned Sparkle tools for channel refresh
-        if: ${{ inputs.refresh_channels }}
-        run: xcodebuild -resolvePackageDependencies -project KeeLocker.xcodeproj -scheme KeeLocker -derivedDataPath "$KEELOCKER_RELEASE_OUTPUT/DerivedData"
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.extension }}
+          path: ${{ env.KEELOCKER_RELEASE_OUTPUT }}
+      - name: Download the new DMG when needed
+        if: ${{ !inputs.refresh_channels && needs.prepare.outputs.reuse-dmg == 'false' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.package.outputs.dmg }}
+          path: ${{ env.KEELOCKER_RELEASE_OUTPUT }}
       - name: Verify draft assets and publish
         env:
+          KEELOCKER_SIGN_IDENTITY: ${{ inputs.distribution == 'developer-id' && vars.KEELOCKER_SIGN_IDENTITY || '' }}
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
           REFRESH_CHANNELS: ${{ inputs.refresh_channels }}
+          RELEASE_COMMIT: ${{ needs.prepare.outputs.commit }}
+          BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
+          REUSE_DMG: ${{ needs.prepare.outputs.reuse-dmg }}
         run: |
-          arguments=(--release-dir "$KEELOCKER_RELEASE_OUTPUT" --tools "$KEELOCKER_RELEASE_OUTPUT/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin" --tag "$RELEASE_TAG")
-          if [[ "$REFRESH_CHANNELS" == true ]]; then arguments+=(--refresh-channels); fi
-          python3 .release-tools/scripts/publish-update.py "${arguments[@]}"
+          test -n "$SPARKLE_PRIVATE_KEY"
+          arguments=(--release-dir "$KEELOCKER_RELEASE_OUTPUT" --tools "$SPARKLE_TOOLS" --tag "$RELEASE_TAG")
+          if [[ "$REFRESH_CHANNELS" == true ]]; then
+            arguments+=(--refresh-channels)
+          else
+            arguments+=(--commit "$RELEASE_COMMIT" --build "$BUILD_NUMBER")
+            if [[ "$REUSE_DMG" == true ]]; then arguments+=(--reuse-dmg); fi
+          fi
+          python3 scripts/publish-update.py "${arguments[@]}"

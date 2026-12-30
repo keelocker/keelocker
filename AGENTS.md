@@ -9,6 +9,7 @@
 - Keep the boundary `SwiftUI → VaultStore → VaultRepository`. Confine Rust DTOs and UniFFI calls to `KeeLocker/Data/Rust`; give views application models and capabilities rather than concrete repository checks.
 - Keep app updates in `KeeLocker/Updates` using pinned Sparkle. Require signed HTTPS feeds and archives with the embedded public key; keep private keys in Keychain/CI secrets. Persist Stable/Beta selection, filter through Sparkle channels and retain both lanes in the signed `updates` branch feed. Increase builds across lanes. Route restarts through normal Quit guards. Publish drafts only after asset readback, then publish the channel feed; resume from exact uploaded archives. Preserve inside-out signing and the approved library-validation exception for ad-hoc distribution; follow [updates](docs/updates.md).
 - Use the existing `keepass` library for KDBX parsing, encryption and KDFs. Preserve the workspace's vendored patch; read its rationale before changing or replacing it.
+- Keep release labels independent of Xcode build numbers and check the local changelog default. Record the distribution and tag commit in the draft before uploading assets. Developer ID distribution requires one identity, secure timestamps, library validation, accepted notarization and a verified stapled DMG before checksums and Sparkle signing. Sign on a separate runner with tools from the reviewed workflow revision. On retries, check for an existing DMG before building and verify those exact bytes. Never fall back to ad-hoc. See [releases](docs/release.md).
 - Keep file/crypto work off the main thread. Bind asynchronous results and delayed dialogs to their originating session; cancellation alone does not stop a Rust call. Verify the opened vault descriptor matches the captured canonical path before and after reading. Admit one open per canonical path across adapters, coalesce waiting retries and release admission only after late-session cleanup.
 - Use synthetic vaults and temporary copies for tests and manual checks. Keep real passwords, key files, decrypted data and user vaults out of logs, preferences, fixtures and commits. The remembered vault path is the intended preferences exception.
 - Retain save validation, conflict checks and encrypted backups. Preserve the pinned original and versioned recovery files before replacing a vault; backup failure must retain the source and dirty edit. Clean Save must preserve file bytes and backups. Adopt a committed save's path/hash even if directory sync fails, retaining the unsaved warning for retry. Recover conflicts through Save Copy or an explicit reload; never silently overwrite another client's changes.
@@ -48,6 +49,7 @@ cargo clippy --locked -p keelocker-core --all-targets -- -D warnings
 bash scripts/check-bindings.sh
 python3 scripts/generate-notices.py --check
 bash scripts/release.sh preflight
+python3 scripts/test-distribution.py
 python3 scripts/test-update-feed.py
 python3 scripts/test-release-publication.py
 python3 scripts/test-update-channels.py

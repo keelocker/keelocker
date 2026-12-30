@@ -1,6 +1,19 @@
 # Changelog
 
-## 0.1.0-beta.6, build 6 (unreleased candidate)
+## 0.1.0-beta.8, build 8
+
+- Filter active entries across groups by tag. The sidebar shows the number of entries for each tag.
+- Add tags with suggestions from the current vault. Rename or remove a tag across matching entries from the sidebar.
+- Jump from an entry to its group. KeeLocker expands the parent folders and scrolls to the group.
+- Groups starts at the vault root. Folders show their direct entries. Groups and Tags remember their expansion state. Recycle Bin appears under Vault when enabled or when entries can still be restored.
+
+## 0.1.0-beta.7, build 7
+
+- Copy a username or password by clicking it in entry details. Reveal passwords and open websites with inline controls.
+- Passwords appear on focus during editing and are masked again when focus leaves the field.
+- Updated the entry layout and the controls for entry details and attachments.
+
+## 0.1.0-beta.6, build 6
 
 - Connect Google Chrome or Chromium to an unlocked KeeLocker vault on this Mac. View and copy matching logins or fill a sign-in form without submitting it.
 - Download `KeeLocker-Chromium-0.1.0-beta.6.zip` from the same GitHub release and [load the unpacked extension](https://github.com/keelocker/keelocker#browser-extension). Update the extension manually when updating the app.
@@ -17,6 +30,10 @@
 ## 0.1.0-beta.3, build 3
 
 - Check for signed updates from the app menu or Settings, view release notes, and install over the current app with a guarded restart.
+
+## 0.1.0-beta.2, build 2
+
+- Published a DMG for installation from GitHub Releases.
 
 ## 0.1.0-beta.1, build 2
 

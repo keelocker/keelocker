@@ -1,14 +1,18 @@
 # Releases
 
-KeeLocker ships as a universal DMG without Developer ID signing or notarization.
-Install by dragging the app to Applications, then use **Open Anyway** in System
-Settings if macOS blocks the first launch. See the [installation instructions](../README.md#install).
-This distribution method does not require an Apple Developer account.
+KeeLocker ships as a universal DMG. Choose **developer-id** for wider distribution
+with [Apple notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution).
+The default **adhoc** mode remains available for testing without an Apple Developer
+account. State the mode in the release notes. See [installation](../README.md#install).
 
 ## Version and build
 
-For `0.1.0-beta.6`, use app version `0.1.0` and [build number](development.md#build-numbers) `6`.
-The Rust crate version is independent.
+For example, the published [0.1.0-beta.8](https://github.com/keelocker/keelocker/releases/tag/0.1.0-beta.8)
+has marketing version `0.1.0` and [build number](development.md#build-numbers) `8`.
+Never derive the prerelease suffix from the build. The Rust crate version is independent.
+For a new release, update both Xcode configurations and add a heading in
+`CHANGELOG.md` in the form `## X.Y.Z-beta.N, build B` or `## X.Y.Z, build B`.
+Use a higher build across both channels. Never reuse an already published build.
 
 Build from the reviewed revision with a clean working tree. Retain the revision,
 DMG checksum, build log and macOS/Xcode/Rust versions with the verification
@@ -24,38 +28,79 @@ installed. Apply the host wrapper, such as RTK, when required.
 ```sh
 bash scripts/release.sh preflight
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
-env KEELOCKER_RELEASE_OUTPUT=/tmp/keelocker-beta6-dmg bash scripts/release.sh build
+env KEELOCKER_DISTRIBUTION=adhoc KEELOCKER_RELEASE_OUTPUT=/tmp/keelocker-dmg bash scripts/release.sh build
 ```
 
 The default is universal (`arm64 x86_64`). Set `KEELOCKER_RELEASE_ARCHS=arm64`
 or `x86_64` for a single architecture. Every run requires a new absolute output
-directory. Set `KEELOCKER_RELEASE_LABEL` and `KEELOCKER_BUILD_NUMBER` to match
-the candidate when they differ from the script defaults.
+directory. Local builds read the first version heading in the changelog unless
+`KEELOCKER_RELEASE_LABEL` specifies a tag without its leading `v`. The marketing
+version and build come from Xcode. Conflicting versions or builds stop packaging.
+`KEELOCKER_BUILD_NUMBER` is an optional check against the project.
 
 The script builds Release, packages `KeeLocker.app` with an Applications link,
-and creates `KeeLocker-0.1.0-beta.6-universal.dmg` and `SHA256SUMS.txt`. It checks
+and creates `KeeLocker-<label>-universal.dmg` and `SHA256SUMS.txt`. It checks
 the app version, architectures, deployment target, system library dependencies
-and bundled licenses. Rust is statically linked. A local integrity signature
-and hardened runtime are applied during packaging; neither is an Apple Developer
-ID signature or notarization. Sparkle's nested helpers are signed inside out.
-The approved library-validation exception permits Sparkle to load in the ad-hoc
-app while keeping Hardened Runtime enabled. Build and inspection reports stay
-beside the DMG; see [update trust and key setup](updates.md).
+and bundled licenses. Rust is statically linked. Both modes sign Sparkle's
+nested helpers inside out and enable Hardened Runtime. Only the ad-hoc app
+uses the library-validation exception. Its DMG is unsigned. Build and inspection
+reports stay beside the DMG. See [update trust and key setup](updates.md).
 
 To package an existing Release app:
 
 ```sh
-env KEELOCKER_RELEASE_OUTPUT=/tmp/keelocker-beta6-package bash scripts/release.sh package /absolute/path/to/Release/KeeLocker.app
+env KEELOCKER_RELEASE_OUTPUT=/tmp/keelocker-package bash scripts/release.sh package /absolute/path/to/Release/KeeLocker.app
 ```
 
 Keep its original build log and source revision. Packaging cannot establish
 which build configuration produced an arbitrary app. Do not use partial output
 from a failed build.
 
+## Developer ID and Apple notarization
+
+Use the full **Developer ID Application** identity including the team suffix
+and its private key in Keychain. Prepare a `notarytool` Keychain profile following
+[Apple's instructions](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow).
+Set the following in a dedicated shell, substituting the installed names.
+
+```sh
+export KEELOCKER_DISTRIBUTION=developer-id
+export KEELOCKER_SIGN_IDENTITY='Developer ID Application: Example Company (TEAMID1234)'
+export KEELOCKER_NOTARY_PROFILE='keelocker-release'
+bash scripts/release.sh preflight
+```
+
+Preflight checks the identity, tool availability and profile name without
+submitting anything. It cannot establish access to the notary service.
+**Both `build` and `package` in this mode send the signed DMG to Apple.**
+Run only for an approved candidate. `compile` stops before signing and packaging.
+
+```sh
+env KEELOCKER_RELEASE_OUTPUT=/tmp/keelocker-developer-id bash scripts/release.sh build
+```
+
+Packaging signs Sparkle, the browser host, KeeLocker and the DMG with the
+selected identity and secure timestamps. It checks each executable architecture,
+the team and entitlements. It waits for `Accepted`, staples the ticket to the
+outer DMG and checks the ticket, signatures and Gatekeeper assessments before
+writing checksums. Review `notarization.json` and the Apple log for the submission
+ID, including warnings. Missing credentials, rejection or failed verification
+stop this mode. Never distribute partial output or retry in a different mode.
+
+For a local readback, replace the paths with the final DMG and mounted app.
+
+```sh
+codesign --verify --strict /path/to/KeeLocker.dmg
+xcrun stapler validate /path/to/KeeLocker.dmg
+spctl --assess --type open --context context:primary-signature --verbose /path/to/KeeLocker.dmg
+codesign --verify --deep --strict /path/to/KeeLocker.app
+spctl --assess --type execute --verbose /path/to/KeeLocker.app
+```
+
 ## GitHub release assets
 
 After approval, a maintainer creates a tag and a **draft** release for the reviewed
-revision, such as `0.1.0-beta.6`, using the [changelog](../CHANGELOG.md) for notes.
+revision, using the [changelog](../CHANGELOG.md) for notes.
 Keep the release unpublished. Open **Actions → Release DMG → Run workflow** on
 the reviewed workflow revision. Leave **Tag** blank to publish the only draft.
 With no drafts or multiple drafts, automatic selection stops before checkout.
@@ -75,9 +120,34 @@ the workflow commits the merged signed Stable/Beta feed to the `updates` branch
 and verifies its bytes. This branch is created on first publication and needs
 no separate hosting setup. If that final step fails, rerun with **Only retry
 channel feed publication** enabled for the same published tag. See [updates](updates.md).
-The feed uses version-tagged URLs and embeds the draft's notes. No Apple
-signing certificate is needed. Configure the existing production key as Actions
-secret `SPARKLE_PRIVATE_KEY` first, following [updates](updates.md).
+The feed uses version-tagged URLs and embeds the draft's notes. Both modes
+require the existing Actions secret `SPARKLE_PRIVATE_KEY`. See [updates](updates.md).
+
+Select **Distribution** explicitly. The workflow records the mode and the tag's
+commit in a hidden comment at the start of the draft notes before any upload.
+Keep that comment intact. A retry with another mode or commit stops before
+building. Drafts with existing files and no comment require maintainer inspection.
+For **developer-id**, review both the tag and workflow revision before dispatch.
+Configure the Actions
+variable `KEELOCKER_SIGN_IDENTITY` with the full name above. Use trusted secret
+entry for these Actions secrets, never repository files or logs.
+
+- `DEVELOPER_ID_P12_BASE64` and `DEVELOPER_ID_P12_PASSWORD` hold a base64-encoded
+  password-protected PKCS#12 export of the identity and its password.
+- `NOTARY_KEY_BASE64`, `NOTARY_KEY_ID` and `NOTARY_ISSUER_ID` supply the base64
+  private `.p8` file, key ID and issuer ID of an App Store Connect team API key.
+
+Compilation, packaging and publishing run in separate jobs. The packaging
+runner downloads the immutable build artifact, checks its commit and uses the
+reviewed workflow's scripts. It reads the tag's bundle metadata as data. The
+Developer ID step imports its credentials into a temporary Keychain, removes
+the private files and deletes the Keychain on exit. Ad-hoc builds and
+channel-only retries skip Apple credential setup.
+
+For a Developer ID run, check the `notarization-report` workflow artifact and
+the signing step log. The report records the status, the ID when Apple returns
+one, and the exit code. It is saved after failures as well. Use the submission
+ID to retrieve Apple's full log from a Mac with the appropriate Keychain profile.
 
 The app also bundles `Contents/Helpers/keelocker-browser-host` and
 `Resources/browser-identity.json`. The protocol library links statically; the
@@ -93,15 +163,19 @@ locally, use Node.js and Python 3 from the tagged checkout and substitute the
 release label without its leading `v`.
 
 ```sh
-python3 browser-extension/package-chrome.py --output browser-extension/dist --label 0.1.0-beta.6
+python3 browser-extension/package-chrome.py --output browser-extension/dist --label "$KEELOCKER_RELEASE_LABEL"
+python3 scripts/test-distribution.py
 python3 scripts/test-release-publication.py
 ```
 
-The workflow obtains the release label from the tag and the numeric build
-number from the Xcode project. It uses the workflow's repository token for the
+For new tags the workflow checks the release label against the first version
+heading in the tagged changelog and the numeric build against Xcode. It uses
+the workflow's repository token for the
 asset upload and final publication. It does not create release drafts or replace
-assets. A rerun reuses the uploaded DMG and requires an existing Chromium ZIP to
-match the rebuild byte for byte. Checksum or feed mismatches and changed notes
+assets. If a complete DMG is already uploaded, a new run skips app compilation,
+signing and notarization. The publisher downloads and verifies the exact DMG
+before signing for Sparkle. An existing Chromium ZIP must match its rebuild
+byte for byte. Checksum or feed mismatches and changed notes
 require inspection. Starting this workflow authorizes publication of that
 specific draft. Creating a draft, commit or pull request does not publish anything.
 
@@ -113,8 +187,10 @@ synthetic vaults and temporary copies. Repeat affected checks after fixes.
 
 Download the final DMG through a browser on a clean Mac or clean macOS VM without
 a checkout or build tools. Compare its SHA-256 with `SHA256SUMS.txt`, mount it,
-drag KeeLocker to Applications, eject it and launch from Applications. Follow
-the documented **Open Anyway** flow without disabling Gatekeeper. Record the
+drag KeeLocker to Applications, eject it and launch from Applications. For
+Developer ID, require normal Gatekeeper acceptance without an override. Repeat
+offline with a fresh system snapshot to check the stapled ticket. Only for
+ad-hoc builds, follow the documented **Open Anyway** flow if needed. Record the
 exact OS build, architecture and DMG checksum. A launch on the build machine
 or a fresh user account is useful evidence but does not cover a clean system.
 
@@ -136,8 +212,7 @@ real biometric behavior.
 Record each tested macOS version/build and architecture separately. The build
 minimum is macOS 14; compilation does not verify runtime compatibility there.
 Universal code also does not establish Intel runtime coverage. Mark unavailable
-environments untested and limit support claims accordingly. Missing Developer
-ID signing or notarization is not a release blocker for this distribution.
+environments untested and limit support claims accordingly.
 
 ## Independent backup and recovery
 

@@ -4,8 +4,10 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -13,6 +15,8 @@ import tempfile
 import zipfile
 
 sys.dont_write_bytecode = True
+import distribution
+
 ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("update_feed", ROOT / "scripts/generate-update-feed.py")
 feed = importlib.util.module_from_spec(spec)
@@ -92,20 +96,80 @@ def require_same_draft(initial, current):
         raise ValueError("Release was published before verification completed")
 
 
-def publish(release_dir, tools, tag):
+class Draft:
+    def __init__(self, tag, commit, build, mode):
+        if mode not in ("adhoc", "developer-id"):
+            raise ValueError("Select adhoc or developer-id distribution")
+        if not re.fullmatch(r"[0-9a-f]{40}", commit):
+            raise ValueError("Expected the commit SHA of the release tag")
+        self.tag = tag
+        self.build = build
+        self.commit = commit
+        self.marker = f"<!-- keelocker-distribution: {mode} {commit} -->"
+        self.version = tag.removeprefix("v").split("-")[0]
+        self.endpoint = release_endpoint(feed.REPOSITORY, tag)
+
+    def inspect(self, release, *, allow_unmarked=False):
+        if release["tag_name"] != self.tag:
+            raise ValueError("Draft tag differs from the requested release")
+        body = release["body"] or ""
+        first, _, rest = body.replace("\r\n", "\n").partition("\n")
+        marked = first == self.marker
+        count = body.count("<!-- keelocker-distribution:")
+        if count != int(marked) or (not marked and not allow_unmarked):
+            raise ValueError("Draft distribution or candidate commit differs from this run")
+        notes = rest.removeprefix("\n") if marked else body
+        label = feed.validate_release(
+            {"CFBundleShortVersionString": self.version, "CFBundleVersion": self.build},
+            dict(release, body=notes), feed.REPOSITORY)
+        archive = f"KeeLocker-{label}-universal.dmg"
+        extension = f"KeeLocker-Chromium-{label}.zip"
+        assets = asset_names(release)
+        if assets - {archive, extension, "SHA256SUMS.txt", "appcast.xml"}:
+            raise ValueError("Unexpected draft assets; use a dedicated KeeLocker release draft")
+        if assets and not marked:
+            raise ValueError("Existing draft assets have no distribution record; inspect before retrying")
+        return notes, archive, extension, assets
+
+    def prepare(self):
+        initial = gh_json("api", self.endpoint)
+        notes, archive, _, assets = self.inspect(initial, allow_unmarked=True)
+        if not initial["body"].startswith(self.marker):
+            gh_json("api", self.endpoint, method="PATCH", payload={"body": f"{self.marker}\n\n{notes}"})
+            current = gh_json("api", self.endpoint)
+            require_same_draft(dict(initial, body=current["body"]), current)
+            stored_notes, _, _, assets = self.inspect(current)
+            if feed.normalize_notes(notes) != feed.normalize_notes(stored_notes):
+                raise ValueError("Release notes changed while recording distribution")
+        return archive in assets
+
+    def require_tag_commit(self):
+        repo = feed.REPOSITORY
+        target = gh_json("api", f"repos/{repo}/git/ref/tags/{self.tag}")["object"]
+        # Annotated Git tags point to a tag object before reaching the commit.
+        for _ in range(5):
+            if target["type"] == "commit" and target["sha"] == self.commit:
+                return
+            if target["type"] != "tag" or not re.fullmatch(r"[0-9a-f]{40}", target["sha"]):
+                break
+            target = gh_json("api", f"repos/{repo}/git/tags/{target['sha']}")["object"]
+        raise ValueError("Release tag no longer points to the prepared commit")
+
+
+def publish(release_dir, tools, draft, reuse_dmg):
+    identity = distribution.identity()
     repository = feed.REPOSITORY
-    endpoint = release_endpoint(repository, tag)
+    endpoint = draft.endpoint
+    tag = draft.tag
     initial = gh_json("api", endpoint)
-    if initial["tag_name"] != tag:
-        raise ValueError("Draft tag differs from the requested release")
-    built_info = plistlib.loads((release_dir / "KeeLocker.app/Contents/Info.plist").read_bytes())
-    label = feed.validate_release(built_info, initial, repository)
-    archive_name = f"KeeLocker-{label}-universal.dmg"
-    extension = release_dir / f"KeeLocker-Chromium-{label}.zip"
+    notes, archive_name, extension_name, existing = draft.inspect(initial)
+    draft.require_tag_commit()
+    if (archive_name in existing) != reuse_dmg:
+        raise ValueError("The draft DMG changed after preparation; start a new run")
+    release = dict(initial, body=notes)
+    label = tag.removeprefix("v")
+    extension = release_dir / extension_name
     allowed = {archive_name, extension.name, "SHA256SUMS.txt", "appcast.xml"}
-    existing = asset_names(initial)
-    if existing - allowed:
-        raise ValueError("Unexpected draft assets; use a dedicated KeeLocker release draft")
 
     with tempfile.TemporaryDirectory(prefix="keelocker-publication-") as temporary:
         directory = Path(temporary)
@@ -132,6 +196,7 @@ def publish(release_dir, tools, tag):
             shutil.copyfile(release_dir / archive_name, archive)
 
         # Read the app actually contained in the selected archive, including on retry.
+        distribution.verify_dmg(archive, identity)
         mount = directory / "mounted"
         mount.mkdir()
         subprocess.run(["hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint",
@@ -139,15 +204,17 @@ def publish(release_dir, tools, tag):
         try:
             app = mount / "KeeLocker.app"
             info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
-            feed.validate_release(info, initial, repository)
+            feed.validate_release(info, release, repository)
             if info.get("CFBundleIdentifier") != "com.keelocker.desktop":
                 raise ValueError("Unexpected app bundle identity")
-            if info["CFBundleVersion"] != built_info["CFBundleVersion"]:
+            if str(info["CFBundleVersion"]) != draft.build:
                 raise ValueError("Existing archive has another build number; use a new tag")
             verify_extension(extension, app, label)
             subprocess.run(["lipo", str(app / "Contents/MacOS/KeeLocker"),
                             "-verify_arch", "arm64", "x86_64"], check=True)
-            subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
+            distribution.verify_app(app, identity)
+            if identity != "-":
+                distribution.run("spctl", "--assess", "--type", "execute", app)
             subprocess.run(["ditto", str(app), str(verified / "KeeLocker.app")], check=True)
         finally:
             subprocess.run(["hdiutil", "detach", str(mount)], check=True, stdout=subprocess.DEVNULL)
@@ -161,7 +228,7 @@ def publish(release_dir, tools, tag):
         else:
             sums.write_text(expected_sum)
 
-        event = {"repository": {"full_name": repository}, "release": initial}
+        event = {"repository": {"full_name": repository}, "release": release}
         # Also proves the supplied signing key matches the app inside this exact DMG.
         feed.generate(verified, tools, event)
         generated_feed = verified / "appcast.xml"
@@ -171,7 +238,7 @@ def publish(release_dir, tools, tag):
             download("appcast.xml", old)
             feed.verify(tools, old / "appcast.xml")
             signature = feed.validate_feed((old / "appcast.xml").read_bytes(), archive, info,
-                f"https://github.com/{repository}/releases/download/{tag}/{archive_name}", initial["body"],
+                f"https://github.com/{repository}/releases/download/{tag}/{archive_name}", notes,
                 "beta" if initial["prerelease"] else "stable")
             feed.verify(tools, archive, signature)
             shutil.copyfile(old / "appcast.xml", generated_feed)
@@ -191,6 +258,7 @@ def publish(release_dir, tools, tag):
         require_same_draft(initial, current)
         if asset_names(current) != allowed:
             raise ValueError("Release assets changed before publication")
+        draft.require_tag_commit()
         subprocess.run(["gh", "release", "edit", tag, "--repo", repository, "--draft=false",
                         "--latest=false" if initial["prerelease"] else "--latest"], check=True)
         published = gh_json("api", endpoint)
@@ -224,13 +292,25 @@ def refresh_channels(tools, tag):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--release-dir", type=Path)
-    parser.add_argument("--tools", type=Path, required=True)
+    parser.add_argument("--tools", type=Path)
     parser.add_argument("--tag", required=True)
+    parser.add_argument("--commit")
+    parser.add_argument("--build")
+    parser.add_argument("--prepare", action="store_true", help="Record the draft distribution and find an uploaded DMG")
+    parser.add_argument("--reuse-dmg", action="store_true", help="Require the draft DMG found during preparation")
     parser.add_argument("--refresh-channels", action="store_true", help="Retry feed publication for an already published release")
     args = parser.parse_args()
+    if not args.prepare and args.tools is None:
+        parser.error("--tools is required for publication")
     if args.refresh_channels:
         refresh_channels(args.tools.resolve(), args.tag)
     else:
-        if args.release_dir is None:
-            parser.error("--release-dir is required when publishing a draft")
-        publish(args.release_dir.resolve(), args.tools.resolve(), args.tag)
+        if not args.commit or not args.build:
+            parser.error("--commit and --build are required for draft preparation and publication")
+        draft = Draft(args.tag, args.commit, args.build, os.environ.get("KEELOCKER_DISTRIBUTION"))
+        if args.prepare:
+            print("true" if draft.prepare() else "false")
+        else:
+            if args.release_dir is None:
+                parser.error("--release-dir is required when publishing a draft")
+            publish(args.release_dir.resolve(), args.tools.resolve(), draft, args.reuse_dmg)

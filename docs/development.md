@@ -14,6 +14,9 @@ Sparkle uses `CURRENT_PROJECT_VERSION` (`CFBundleVersion`) to detect updates.
 Before tagging a new release, set Debug and Release in the
 [Xcode project](../KeeLocker.xcodeproj/project.pbxproj) to the same build number,
 higher than all published Stable and Beta builds. Keep it unchanged on retries.
+Update the first version heading in [CHANGELOG.md](../CHANGELOG.md) in the same
+change. The tag supplies the release label independently of the numeric build.
+Run `bash scripts/release.sh preflight` and [check the distribution mode](release.md).
 
 ## Continuous integration
 
