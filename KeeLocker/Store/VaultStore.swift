@@ -674,9 +674,12 @@ final class VaultStore: ObservableObject {
             return capabilities.canEdit && writableGroup(id) && writableGroup(destination)
         case .putAttachment(let id, let name, _, let replacing):
             guard canEditEntry(id: id), let entry = items.first(where: { $0.id == id }) else { return false }
-            // Rust keys are byte-exact, while Swift also equates canonical Unicode spellings.
-            if replacing { return entry.attachments.contains { $0.name.utf8.elementsEqual(name.utf8) } }
-            return !entry.attachments.contains { $0.name == name }
+            let matches = entry.attachments.filter { $0.name == name }
+            if replacing {
+                // The confirmed spelling must identify the only visible match and the exact Rust key.
+                return matches.count == 1 && matches[0].name.utf8.elementsEqual(name.utf8)
+            }
+            return matches.isEmpty
         case .deleteAttachment(let id, _):
             return canEditEntry(id: id)
         case .save, .saveAs, .reload:

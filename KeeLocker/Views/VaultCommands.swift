@@ -38,7 +38,7 @@ struct AttachmentImport {
             return Destination(name: name, replacing: false)
         }
         // Several byte-distinct KDBX keys can compare equal in Swift.
-        let target = matches.count == 1 ? matches.first : matches.first { $0.utf8.elementsEqual(name.utf8) }
+        let target = matches.count == 1 ? matches.first : nil
         let alert = NSAlert()
         alert.messageText = "“\(name)” is already attached to this entry."
         alert.informativeText = target == nil
@@ -104,6 +104,8 @@ struct AttachmentImport {
                 candidate == "." || candidate == ".." ||
                 candidate.unicodeScalars.contains(where: { $0 == "/" || $0.properties.generalCategory == .control }) {
                 message = "Enter a filename without slashes or control characters."
+            } else if candidate.unicodeScalars.contains(where: { $0.value == 0xfffe || $0.value == 0xffff }) {
+                message = "This name contains characters that can’t be stored in a KeePass vault."
             } else if names.contains(candidate) {
                 message = "This name is already in use. Enter a different name."
             } else {

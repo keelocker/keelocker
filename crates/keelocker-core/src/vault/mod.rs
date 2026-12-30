@@ -1,7 +1,7 @@
 pub mod recovery;
 
 use crate::{
-    kdbx::{backups, io, mapping},
+    kdbx::{backups, compatibility, io, mapping},
     models::*,
     CoreError,
 };
@@ -460,7 +460,7 @@ impl CoreVault {
         name: String,
         data: Vec<u8>,
     ) -> Result<(), CoreError> {
-        if name.is_empty() {
+        if name.is_empty() || !compatibility::is_xml_10_text(&name) {
             return Err(CoreError::InvalidOperation);
         }
         self.with(|s| {

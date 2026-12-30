@@ -170,9 +170,10 @@ Add Attachment checks names on the inspected entry, which may differ from
 the selected row. Replace requires explicit confirmation and uses the stored
 spelling of the name because the core matches UTF-8 bytes. Attachment rows
 use those bytes as their IDs. When multiple names are canonically equivalent,
-only an exact byte match allows replacement. Keep Both suggests
-a free name and retries invalid or occupied names. Cancel exits before file
-reading, history creation or autosave. Check the original session, inspection,
+offer Keep Both and Cancel. Keep Both suggests a free name and retries invalid
+or occupied names. The dialog rejects characters forbidden by XML 1.0, and the
+core checks every imported attachment name before changing the entry. Cancel
+exits before file reading, history creation or autosave. Check the original session, inspection,
 selection and snapshot after native dialogs and asynchronous reads. The store
 rejects an unconfirmed overwrite before the normal mutation and save path.
 

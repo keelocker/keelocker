@@ -5,7 +5,7 @@ import Darwin
 
 @MainActor
 final class VaultStoreTests: XCTestCase {
-    func testAmbiguousAttachmentNamesRequireExactBytesToReplace() async throws {
+    func testAmbiguousAttachmentNamesAllowOnlyKeepBothOrCancel() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -32,15 +32,18 @@ final class VaultStoreTests: XCTestCase {
         let entry = try XCTUnwrap(store.items.first { $0.id == entryID })
         let matches = entry.attachments.filter { $0.name == incoming }
         XCTAssertEqual(Set(matches.map(\.id)).count, 2)
+        let before = try Data(contentsOf: copy)
+        store.run(.putAttachment(entryID, names[0], Data([99]), replacing: true))
+        await store.waitForOperation()
+        XCTAssertEqual(store.operationFailure, .invalidOperation)
+        XCTAssertEqual(try Data(contentsOf: copy), before)
+        store.operationFailure = nil
         let request = AttachmentImport(store: store, id: entryID)
-        XCTAssertNil(request.resolve(incoming) { alert in
-            XCTAssertEqual(alert.buttons.map(\.title), ["Keep Both…", "Cancel"])
-            return .alertThirdButtonReturn
-        })
-        for name in names {
-            let exact = try XCTUnwrap(request.resolve(name) { _ in .alertThirdButtonReturn })
-            XCTAssertTrue(exact.replacing)
-            XCTAssertTrue(exact.name.utf8.elementsEqual(name.utf8))
+        for name in names + [incoming] {
+            XCTAssertNil(request.resolve(name) { alert in
+                XCTAssertEqual(alert.buttons.map(\.title), ["Keep Both…", "Cancel"])
+                return .alertThirdButtonReturn
+            })
         }
         let both = try XCTUnwrap(request.resolve(incoming) { _ in .alertFirstButtonReturn })
         XCTAssertFalse(both.replacing)
@@ -77,22 +80,23 @@ final class VaultStoreTests: XCTestCase {
         XCTAssertEqual(result?.name, "👩‍💻 2.pdf")
     }
 
-    func testKeepBothRejectsSlashWithCombiningMark() throws {
+    func testKeepBothRejectsSlashWithCombiningMarkAndInvalidXMLCharacters() {
         var entry = MockVault.items[0]
         entry.attachments = [AttachmentMetadata(name: "a.pdf", size: 1)]
         let store = VaultStore(items: [entry])
         store.inspectedEntryID = entry.id
         let request = AttachmentImport(store: store, id: entry.id)
-        var fields = 0
+        let invalidNames = ["dir/\u{301}test.pdf", "name\u{fffe}.pdf", "name\u{ffff}.pdf"]
+        var attempts = 0
         let result = request.resolve("a.pdf") { alert in
             if let input = alert.accessoryView as? NSTextField {
-                fields += 1
-                if fields > 1 { return .alertSecondButtonReturn }
-                input.stringValue = "dir/\u{301}test.pdf"
+                guard attempts < invalidNames.count else { return .alertSecondButtonReturn }
+                input.stringValue = invalidNames[attempts]
+                attempts += 1
             }
             return .alertFirstButtonReturn
         }
-        XCTAssertEqual(fields, 2)
+        XCTAssertEqual(attempts, invalidNames.count)
         XCTAssertNil(result)
     }
 
