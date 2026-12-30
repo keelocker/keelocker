@@ -5,7 +5,7 @@ status: In Review
 assignee:
   - '@codex'
 created_date: '2026-12-29 16:42'
-updated_date: '2026-12-29 16:51'
+updated_date: '2026-12-30 02:23'
 labels:
   - macos
   - ui
@@ -32,7 +32,7 @@ Adding a same-named file can discard the previous attachment when entry history 
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Trace Add Attachment through VaultStore and Rust. Resolve names in a native alert before reading. Bind the picker, choice and bounded read to the original session, inspection and snapshot. Verify synthetic KDBX persistence, stale results and UI behavior, then document the rules.
+Resolve names before reading and guard the store mutation. Address review by allowing only exact or unique canonical replacements, separating row IDs by UTF-8 and validating filename scalars. Verify ambiguous KDBX names, emoji, slash, native lock and persistence.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -41,6 +41,8 @@ Trace Add Attachment through VaultStore and Rust. Resolve names in a native aler
 The sole app import sent the file basename to a replacing Rust command, followed by autosave. Added explicit store admission and native Keep Both and Replace actions. Synthetic file tests verify history, shared names, cancellation and reopen.
 
 Native UI verification caught a modal loop that delayed lock notifications when started in a Task. Presenting from the button action fixed the lock test. All 196 Swift tests, the focused UI test and 12 attachment and history Rust tests including KeePassXC passed. Xcode reported an internal thread priority warning in the UI run without a source location.
+
+Review regressions passed after merging main. Exact UTF-8 row IDs distinguish canonical duplicates. With no exact match among multiple candidates only Keep Both and Cancel are available. Scalar validation accepts joined emoji and rejects embedded slashes. All 204 Xcode tests and 12 focused Rust tests passed.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

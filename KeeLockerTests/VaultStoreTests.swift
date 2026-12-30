@@ -5,6 +5,97 @@ import Darwin
 
 @MainActor
 final class VaultStoreTests: XCTestCase {
+    func testAmbiguousAttachmentNamesRequireExactBytesToReplace() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let copy = dir.appendingPathComponent("synthetic.kdbx")
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/review-attachments.kdbx")
+        try FileManager.default.copyItem(at: fixture, to: copy)
+        let names = ["résumé.pdf", "re\u{301}sumé.pdf"]
+        let incoming = "re\u{301}sume\u{301}.pdf"
+        let core = try CoreVault.open(path: copy.path, password: "fixture-password", keyFile: nil)
+        try core.configureBackupDirectory(path: dir.appendingPathComponent("backup").path)
+        let id = try XCTUnwrap(core.snapshot().entries.first { $0.title == "A" }?.id)
+        for (index, key) in names.enumerated() {
+            try core.putAttachment(entry: id, name: key, data: Data([UInt8(index)]))
+        }
+        try core.save()
+        core.lock()
+        let entryID = try XCTUnwrap(UUID(uuidString: id))
+        let store = VaultStore(backupDirectory: dir.appendingPathComponent("backup"))
+        store.openFile(copy)
+        store.unlock(password: "fixture-password")
+        await store.waitForUnlock()
+        defer { store.lock() }
+        store.inspectedEntryID = entryID
+        let entry = try XCTUnwrap(store.items.first { $0.id == entryID })
+        let matches = entry.attachments.filter { $0.name == incoming }
+        XCTAssertEqual(Set(matches.map(\.id)).count, 2)
+        let request = AttachmentImport(store: store, id: entryID)
+        XCTAssertNil(request.resolve(incoming) { alert in
+            XCTAssertEqual(alert.buttons.map(\.title), ["Keep Both…", "Cancel"])
+            return .alertThirdButtonReturn
+        })
+        for name in names {
+            let exact = try XCTUnwrap(request.resolve(name) { _ in .alertThirdButtonReturn })
+            XCTAssertTrue(exact.replacing)
+            XCTAssertTrue(exact.name.utf8.elementsEqual(name.utf8))
+        }
+        let both = try XCTUnwrap(request.resolve(incoming) { _ in .alertFirstButtonReturn })
+        XCTAssertFalse(both.replacing)
+        let file = dir.appendingPathComponent(incoming)
+        try Data([42]).write(to: file)
+        try await request.perform(file, as: both)
+        XCTAssertNil(store.operationFailure)
+        store.lock()
+        store.unlock(password: "fixture-password")
+        await store.waitForUnlock()
+        for (index, key) in names.enumerated() {
+            let bytes = try await store.attachment(entryID, name: key)
+            XCTAssertEqual(bytes, Data([UInt8(index)]))
+        }
+        let added = try await store.attachment(entryID, name: both.name)
+        XCTAssertEqual(added, Data([42]))
+    }
+
+    func testKeepBothAcceptsSuggestedNameWithJoinedEmoji() throws {
+        var entry = MockVault.items[0]
+        let original = "👩‍💻.pdf"
+        entry.attachments = [AttachmentMetadata(name: original, size: 1)]
+        let store = VaultStore(items: [entry])
+        store.inspectedEntryID = entry.id
+        let request = AttachmentImport(store: store, id: entry.id)
+        var fields = 0
+        let result = request.resolve(original) { alert in
+            if let input = alert.accessoryView as? NSTextField {
+                fields += 1
+                if fields > 1 { XCTFail("Rejected suggested name \(input.stringValue), \(alert.informativeText)"); return .abort }
+            }
+            return .alertFirstButtonReturn
+        }
+        XCTAssertEqual(result?.name, "👩‍💻 2.pdf")
+    }
+
+    func testKeepBothRejectsSlashWithCombiningMark() throws {
+        var entry = MockVault.items[0]
+        entry.attachments = [AttachmentMetadata(name: "a.pdf", size: 1)]
+        let store = VaultStore(items: [entry])
+        store.inspectedEntryID = entry.id
+        let request = AttachmentImport(store: store, id: entry.id)
+        var fields = 0
+        let result = request.resolve("a.pdf") { alert in
+            if let input = alert.accessoryView as? NSTextField {
+                fields += 1
+                if fields > 1 { return .alertSecondButtonReturn }
+                input.stringValue = "dir/\u{301}test.pdf"
+            }
+            return .alertFirstButtonReturn
+        }
+        XCTAssertEqual(fields, 2)
+        XCTAssertNil(result)
+    }
+
     func testSecuritySettingsPersistAndOnlyExplicitNeverDisablesIdle() throws {
         let name = "KeeLockerTests.Security.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))

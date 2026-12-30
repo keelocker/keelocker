@@ -168,7 +168,9 @@ completion even if cancellation happened outside the native operation.
 
 Add Attachment checks names on the inspected entry, which may differ from
 the selected row. Replace requires explicit confirmation and uses the stored
-spelling of the name because the core matches UTF-8 bytes. Keep Both suggests
+spelling of the name because the core matches UTF-8 bytes. Attachment rows
+use those bytes as their IDs. When multiple names are canonically equivalent,
+only an exact byte match allows replacement. Keep Both suggests
 a free name and retries invalid or occupied names. Cancel exits before file
 reading, history creation or autosave. Check the original session, inspection,
 selection and snapshot after native dialogs and asynchronous reads. The store

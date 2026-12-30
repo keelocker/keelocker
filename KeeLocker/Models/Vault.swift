@@ -153,7 +153,7 @@ struct VaultTagChange: Sendable {
 struct AttachmentMetadata: Identifiable, Hashable, Sendable, Codable {
     var name: String
     var size: UInt64
-    var id: String { name }
+    var id: Data { Data(name.utf8) }
 }
 
 struct VaultDraft: Codable, Sendable {

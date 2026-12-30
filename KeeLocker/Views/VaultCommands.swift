@@ -33,15 +33,20 @@ struct AttachmentImport {
     func resolve(_ name: String, present: (NSAlert) -> NSApplication.ModalResponse) -> Destination? {
         guard isCurrent, let entry = store.items.first(where: { $0.id == id }) else { return nil }
         let names = entry.attachments.map(\.name)
-        guard let existing = names.first(where: { $0.utf8.elementsEqual(name.utf8) }) ?? names.first(where: { $0 == name }) else {
+        let matches = names.filter { $0 == name }
+        guard !matches.isEmpty else {
             return Destination(name: name, replacing: false)
         }
+        // Several byte-distinct KDBX keys can compare equal in Swift.
+        let target = matches.count == 1 ? matches.first : matches.first { $0.utf8.elementsEqual(name.utf8) }
         let alert = NSAlert()
-        alert.messageText = "“\(existing)” is already attached to this entry."
-        alert.informativeText = "Replacing it saves the vault immediately. The previous file may be lost if history is limited or disabled."
+        alert.messageText = "“\(name)” is already attached to this entry."
+        alert.informativeText = target == nil
+            ? "Several attachments match this name. Choose a new name to keep all files."
+            : "Replacing it saves the vault immediately. The previous file may be lost if history is limited or disabled."
         alert.addButton(withTitle: "Keep Both…")
         alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Replace").hasDestructiveAction = true
+        if target != nil { alert.addButton(withTitle: "Replace").hasDestructiveAction = true }
         let response = present(alert)
         guard isCurrent else { return nil }
         switch response {
@@ -49,7 +54,8 @@ struct AttachmentImport {
             guard let other = newName(for: name, excluding: Set(names), present: present) else { return nil }
             return Destination(name: other, replacing: false)
         case .alertThirdButtonReturn:
-            return Destination(name: existing, replacing: true)
+            guard let target else { return nil }
+            return Destination(name: target, replacing: true)
         default: return nil
         }
     }
@@ -95,8 +101,8 @@ struct AttachmentImport {
             guard present(alert) == .alertFirstButtonReturn, isCurrent else { return nil }
             candidate = field.stringValue
             if candidate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-                candidate.contains("/") || candidate == "." || candidate == ".." ||
-                candidate.rangeOfCharacter(from: .controlCharacters) != nil {
+                candidate == "." || candidate == ".." ||
+                candidate.unicodeScalars.contains(where: { $0 == "/" || $0.properties.generalCategory == .control }) {
                 message = "Enter a filename without slashes or control characters."
             } else if names.contains(candidate) {
                 message = "This name is already in use. Enter a different name."
