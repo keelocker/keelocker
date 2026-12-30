@@ -1,7 +1,7 @@
 pub mod recovery;
 
 use crate::{
-    kdbx::{backups, io, mapping},
+    kdbx::{backups, compatibility, io, mapping},
     models::*,
     CoreError,
 };
@@ -279,16 +279,7 @@ impl CoreVault {
             } else {
                 Vec::new()
             };
-            let mut custom_icons: Vec<_> = icon_ids
-                .into_iter()
-                .filter_map(|id| s.db.custom_icon(id))
-                .map(|icon| CoreCustomIcon {
-                    id: icon.id().to_string(),
-                    name: icon.name.clone(),
-                    data: icon.data.clone(),
-                })
-                .collect();
-            custom_icons.sort_by(|a, b| a.id.cmp(&b.id));
+            let custom_icons = mapping::custom_icons_by_ids(&s.db, &icon_ids);
             Ok(CoreEntryInspection {
                 entry: mapping::entry(entry, true),
                 history,
@@ -469,7 +460,7 @@ impl CoreVault {
         name: String,
         data: Vec<u8>,
     ) -> Result<(), CoreError> {
-        if name.is_empty() {
+        if name.is_empty() || !compatibility::is_xml_10_text(&name) {
             return Err(CoreError::InvalidOperation);
         }
         self.with(|s| {
@@ -632,6 +623,8 @@ fn apply_edit(db: &mut Database, id: EntryId, edit: CoreEntryEdit) -> Result<(),
         Some(CoreIconEdit::Website { origin, .. }) => Some(origin.clone()),
         _ => None,
     };
+    let is_website_icon = matches!(edit.icon, Some(CoreIconEdit::Website { .. }));
+    let url_protected = track.fields.get("URL").is_some_and(|v| v.is_protected());
     match edit.icon {
         None => {}
         Some(CoreIconEdit::BuiltIn { id }) => track.set_icon_builtin(id as usize),
@@ -644,7 +637,12 @@ fn apply_edit(db: &mut Database, id: EntryId, edit: CoreEntryEdit) -> Result<(),
                     .set_icon_custom(id)
                     .map_err(|_| CoreError::InvalidOperation)?;
             } else {
-                track.set_icon_custom_new(data).name = Some(name);
+                let stored_name = if is_website_icon && url_protected {
+                    mapping::PROTECTED_WEBSITE_ICON_NAME.to_owned()
+                } else {
+                    name
+                };
+                track.set_icon_custom_new(data).name = Some(stored_name);
             }
         }
     }

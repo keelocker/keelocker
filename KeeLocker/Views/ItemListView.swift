@@ -10,7 +10,7 @@ struct ItemListView: View {
         case .recent:
             store.visibleItems.sorted { $0.modifiedAt > $1.modifiedAt }
         case .title:
-            store.visibleItems.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+            store.visibleItems.sorted { $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending }
         }
     }
 
@@ -80,7 +80,7 @@ private struct ItemRowView: View {
 
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 5) {
-                        Text(item.title)
+                        Text(item.displayTitle)
                             .font(.system(size: 14, weight: .semibold))
                             .lineLimit(1)
                         if item.isFavorite {
@@ -122,8 +122,7 @@ private struct ItemRowView: View {
     }
 
     private var usernameLabel: String {
-        guard !item.username.isEmpty else { return "No username" }
-        return concealsUsername ? "••••••••••" : item.username
+        item.displayedUsernameInList(concealUsernames: concealsUsername)
     }
 }
 

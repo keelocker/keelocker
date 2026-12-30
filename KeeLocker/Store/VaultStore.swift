@@ -13,7 +13,14 @@ final class VaultEditor {
 final class VaultStore: ObservableObject {
     @Published private(set) var items: [VaultItem] = []
     private(set) var tagSummaries: [VaultTagSummary] = []
-    @Published var selectedItemID: VaultItem.ID? { didSet { if oldValue != selectedItemID { loadSelection() } } }
+    @Published var selectedItemID: VaultItem.ID? {
+        didSet {
+            if oldValue != selectedItemID {
+                inspectionRevision = UUID()
+                loadSelection()
+            }
+        }
+    }
     @Published private(set) var selectedEntry: VaultEntry?
     @Published private(set) var newItemDraft: VaultEntry?
     private(set) var editor = VaultEditor()
@@ -45,8 +52,10 @@ final class VaultStore: ObservableObject {
             else { refreshIfNeeded(); scheduleAutomaticIcons() }
         }
     }
+    private(set) var inspectionRevision = UUID()
     @Published var inspectedEntryID: UUID? {
         didSet {
+            if oldValue != inspectedEntryID { inspectionRevision = UUID() }
             if inspectedEntryID != nil { pauseAutomaticIcons() }
             else { refreshIfNeeded(); scheduleAutomaticIcons() }
         }
@@ -230,8 +239,7 @@ final class VaultStore: ObservableObject {
 
         let query = trimmedQuery.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
         return scopedItems.filter { item in
-            ([item.title, item.username, item.website, item.group.rawValue, item.notes]
-                + item.tags + item.customFields.filter { !$0.isSensitive }.map(\.value))
+            item.searchableTextValues
                 .joined(separator: " ")
                 .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
                 .contains(query)
@@ -664,7 +672,15 @@ final class VaultStore: ObservableObject {
             return capabilities.canEdit && writableGroup(id)
         case .moveGroup(let id, let destination):
             return capabilities.canEdit && writableGroup(id) && writableGroup(destination)
-        case .putAttachment(let id, _, _), .deleteAttachment(let id, _):
+        case .putAttachment(let id, let name, _, let replacing):
+            guard canEditEntry(id: id), let entry = items.first(where: { $0.id == id }) else { return false }
+            let matches = entry.attachments.filter { $0.name == name }
+            if replacing {
+                // The confirmed spelling must identify the only visible match and the exact Rust key.
+                return matches.count == 1 && matches[0].name.utf8.elementsEqual(name.utf8)
+            }
+            return matches.isEmpty
+        case .deleteAttachment(let id, _):
             return canEditEntry(id: id)
         case .save, .saveAs, .reload:
             return true
@@ -795,12 +811,12 @@ final class VaultStore: ObservableObject {
         func permitted() -> Bool {
             session == generation && revision == snapshotRevision && !isLocked && !isBusy && !isDirty &&
                 !hasDraft && operationFailure == nil && inspectedEntryID == nil && !isInspectingBackups &&
-                activeItems.contains { $0.id == id && !$0.protectedStandardFields.contains(.website) &&
+                activeItems.contains { $0.id == id && !$0.isStandardFieldProtected(.website) &&
                     BrowserOrigin.canonical($0.website) == origin }
         }
         guard permitted(), let repository else { return nil }
         guard let entry = try? await repository.entry(id), !Task.isCancelled,
-              permitted(), entry.id == id, !entry.isRedacted, !entry.protectedStandardFields.contains(.website),
+              permitted(), entry.id == id, !entry.isRedacted, !entry.isStandardFieldProtected(.website),
               BrowserOrigin.canonical(entry.website) == origin else { return nil }
         return entry
     }
@@ -812,7 +828,7 @@ final class VaultStore: ObservableObject {
         recycledGroupIDs = vault.recycledGroupIDs
         recycleBinID = vault.recycleBinID.flatMap { recycledGroupIDs.contains($0) ? $0 : nil }
         recycleBinEnabled = vault.recycleBinEnabled
-        customIcons = vault.customIcons
+        customIcons = VaultItem.sanitizedCustomIcons(vault.customIcons, for: vault.entries)
         collapsedGroupIDs.formIntersection(Set(vault.groups.map(\.id)))
         items = vault.entries
         tagSummaries = VaultTagSummary.catalog(for: activeItems)

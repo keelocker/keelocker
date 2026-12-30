@@ -55,9 +55,9 @@ separate distribution steps.
 
 ## Snapshots and selected entry details
 
-Rust list snapshots omit secrets. The adapter marks their entries `isRedacted`; the selected entry and history are fetched separately with full fields. Never construct a replacement edit from a list row: an empty redacted password is not an instruction to erase the real password. `updateItem`, `saveItem` and the adapter reject redacted replacement edits.
+Rust list snapshots omit secrets: `Password`, `otp`, protected custom fields, any KDBX-protected standard field (`Title`, `UserName`, `URL`, `Notes`), and `website_icon_origin` when `URL` is protected. The adapter marks list entries `isRedacted`; the selected entry and history are fetched separately with full fields while carrying `protectedStandardFields`. Never construct a replacement edit from a list row: an empty redacted field is not an instruction to erase the stored value. `updateItem`, `saveItem` and the adapter reject redacted replacement edits.
 
-The UI boundary uses `VaultEntry`, currently an alias for `VaultItem`, so it still includes presentation properties such as icon color. These models are independent of Rust but are not yet a standalone portable domain package. Search operates on the list projection; preserve its protection policy rather than fetching every password or protected field to extend search.
+The UI boundary uses `VaultEntry`, currently an alias for `VaultItem`, so it still includes presentation properties such as icon color. These models are independent of Rust but are not yet a standalone portable domain package. `VaultItem` defines the unified protected-field policy across all interfaces (list rows, title sorting, search, automatic website icon downloads, view/edit/history details and browser integration): `Password` and any KDBX-protected standard or custom field stay masked until explicitly revealed (or focused in the active window during Edit), reset reveal state when snapshot revision or secret-bearing entry content updates (without collapsing on periodic TOTP ticks), disable system text selection so copies route through `ClipboardOwner`, stay out of search and title sorting, and protected websites are excluded from automatic icon downloads and browser matching while website icons for protected URLs use a neutral `Website icon` name in storage and icon catalogs without renaming arbitrary custom icons. Search operates on the list projection; preserve this protection policy rather than fetching passwords or protected fields to extend search.
 
 The adapter persists favorites with the standard `KeeLocker:Favorite` tag and hides that tag from the displayed tag list. Keep this mapping consistent in both directions so edits retain stars and other KeePass clients retain the data.
 
@@ -166,10 +166,21 @@ completion even if cancellation happened outside the native operation.
 
 ## Drafts, mutations and persistence errors
 
+Add Attachment checks names on the inspected entry, which may differ from
+the selected row. Replace requires explicit confirmation and uses the stored
+spelling of the name because the core matches UTF-8 bytes. Attachment rows
+use those bytes as their IDs. When multiple names are canonically equivalent,
+offer Keep Both and Cancel. Keep Both suggests a free name and retries invalid
+or occupied names. The dialog rejects characters forbidden by XML 1.0, and the
+core checks every imported attachment name before changing the entry. Cancel
+exits before file reading, history creation or autosave. Check the original session, inspection,
+selection and snapshot after native dialogs and asynchronous reads. The store
+rejects an unconfirmed overwrite before the normal mutation and save path.
+
 Attachment import opens a regular-file descriptor off the main actor and reads
 incrementally with a 64 MiB bound, including a growth check beyond the limit.
 Reject oversized or special files before passing bytes across the repository
-boundary. Session and inspection guards still discard obsolete import results.
+boundary.
 
 `VaultStore.addItem` creates an application draft in the selected group (or database root), preserving the sidebar scope. It does not call the repository. Cancel restores the prior selection and leaves the file untouched. A draft created from Favorites starts starred.
 

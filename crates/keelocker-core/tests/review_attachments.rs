@@ -1,4 +1,4 @@
-use keelocker_core::CoreVault;
+use keelocker_core::{CoreError, CoreVault};
 use keepass::{config::KdfConfig, db::Value, Database, DatabaseKey};
 use std::{fs, path::Path};
 const PASSWORD: &str = "fixture-password";
@@ -42,6 +42,35 @@ fn imported_kdbx3_retains_distinct_binaries_and_shared_names() {
     let reopened = CoreVault::open(path(&p), PASSWORD.into(), None).unwrap();
     assert_eq!(reopened.attachment(a, "b.bin".into()).unwrap(), b"alpha");
     assert_eq!(reopened.attachment(b, "beta.bin".into()).unwrap(), b"beta");
+}
+
+#[test]
+fn invalid_xml_attachment_names_leave_the_vault_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("shared.kdbx");
+    let vault = source(&p);
+    let a = id(&vault, "A");
+    let entry = vault.entry(a.clone()).unwrap();
+    let before = fs::read(&p).unwrap();
+
+    for name in ["name\u{fffe}.bin", "name\u{ffff}.bin", "name\u{0}.bin"] {
+        assert_eq!(
+            vault.put_attachment(a.clone(), name.into(), vec![1]),
+            Err(CoreError::InvalidOperation),
+            "{name:?}"
+        );
+    }
+    let current = vault.entry(a.clone()).unwrap();
+    assert_eq!(current.attachments.len(), entry.attachments.len());
+    assert_eq!(current.history_count, entry.history_count);
+    assert_eq!(current.modified_at, entry.modified_at);
+    assert!(!vault.snapshot().unwrap().info.dirty);
+    vault.save().unwrap();
+    assert_eq!(fs::read(&p).unwrap(), before);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    vault.lock();
+    let reopened = CoreVault::open(path(&p), PASSWORD.into(), None).unwrap();
+    assert_eq!(reopened.attachment(a, "a.bin".into()).unwrap(), b"alpha");
 }
 
 #[test]

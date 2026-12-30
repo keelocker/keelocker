@@ -108,7 +108,7 @@ enum VaultCommand: Sendable {
     case save
     case reload
     case saveAs(URL)
-    case putAttachment(UUID, String, Data)
+    case putAttachment(UUID, String, Data, replacing: Bool = false)
     case deleteAttachment(UUID, String)
 }
 
@@ -153,7 +153,7 @@ struct VaultTagChange: Sendable {
 struct AttachmentMetadata: Identifiable, Hashable, Sendable, Codable {
     var name: String
     var size: UInt64
-    var id: String { name }
+    var id: Data { Data(name.utf8) }
 }
 
 struct VaultDraft: Codable, Sendable {

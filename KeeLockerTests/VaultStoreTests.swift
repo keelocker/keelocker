@@ -5,6 +5,101 @@ import Darwin
 
 @MainActor
 final class VaultStoreTests: XCTestCase {
+    func testAmbiguousAttachmentNamesAllowOnlyKeepBothOrCancel() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let copy = dir.appendingPathComponent("synthetic.kdbx")
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/review-attachments.kdbx")
+        try FileManager.default.copyItem(at: fixture, to: copy)
+        let names = ["résumé.pdf", "re\u{301}sumé.pdf"]
+        let incoming = "re\u{301}sume\u{301}.pdf"
+        let core = try CoreVault.open(path: copy.path, password: "fixture-password", keyFile: nil)
+        try core.configureBackupDirectory(path: dir.appendingPathComponent("backup").path)
+        let id = try XCTUnwrap(core.snapshot().entries.first { $0.title == "A" }?.id)
+        for (index, key) in names.enumerated() {
+            try core.putAttachment(entry: id, name: key, data: Data([UInt8(index)]))
+        }
+        try core.save()
+        core.lock()
+        let entryID = try XCTUnwrap(UUID(uuidString: id))
+        let store = VaultStore(backupDirectory: dir.appendingPathComponent("backup"))
+        store.openFile(copy)
+        store.unlock(password: "fixture-password")
+        await store.waitForUnlock()
+        defer { store.lock() }
+        store.inspectedEntryID = entryID
+        let entry = try XCTUnwrap(store.items.first { $0.id == entryID })
+        let matches = entry.attachments.filter { $0.name == incoming }
+        XCTAssertEqual(Set(matches.map(\.id)).count, 2)
+        let before = try Data(contentsOf: copy)
+        store.run(.putAttachment(entryID, names[0], Data([99]), replacing: true))
+        await store.waitForOperation()
+        XCTAssertEqual(store.operationFailure, .invalidOperation)
+        XCTAssertEqual(try Data(contentsOf: copy), before)
+        store.operationFailure = nil
+        let request = AttachmentImport(store: store, id: entryID)
+        for name in names + [incoming] {
+            XCTAssertNil(request.resolve(name) { alert in
+                XCTAssertEqual(alert.buttons.map(\.title), ["Keep Both…", "Cancel"])
+                return .alertThirdButtonReturn
+            })
+        }
+        let both = try XCTUnwrap(request.resolve(incoming) { _ in .alertFirstButtonReturn })
+        XCTAssertFalse(both.replacing)
+        let file = dir.appendingPathComponent(incoming)
+        try Data([42]).write(to: file)
+        try await request.perform(file, as: both)
+        XCTAssertNil(store.operationFailure)
+        store.lock()
+        store.unlock(password: "fixture-password")
+        await store.waitForUnlock()
+        for (index, key) in names.enumerated() {
+            let bytes = try await store.attachment(entryID, name: key)
+            XCTAssertEqual(bytes, Data([UInt8(index)]))
+        }
+        let added = try await store.attachment(entryID, name: both.name)
+        XCTAssertEqual(added, Data([42]))
+    }
+
+    func testKeepBothAcceptsSuggestedNameWithJoinedEmoji() throws {
+        var entry = MockVault.items[0]
+        let original = "👩‍💻.pdf"
+        entry.attachments = [AttachmentMetadata(name: original, size: 1)]
+        let store = VaultStore(items: [entry])
+        store.inspectedEntryID = entry.id
+        let request = AttachmentImport(store: store, id: entry.id)
+        var fields = 0
+        let result = request.resolve(original) { alert in
+            if let input = alert.accessoryView as? NSTextField {
+                fields += 1
+                if fields > 1 { XCTFail("Rejected suggested name \(input.stringValue), \(alert.informativeText)"); return .abort }
+            }
+            return .alertFirstButtonReturn
+        }
+        XCTAssertEqual(result?.name, "👩‍💻 2.pdf")
+    }
+
+    func testKeepBothRejectsSlashWithCombiningMarkAndInvalidXMLCharacters() {
+        var entry = MockVault.items[0]
+        entry.attachments = [AttachmentMetadata(name: "a.pdf", size: 1)]
+        let store = VaultStore(items: [entry])
+        store.inspectedEntryID = entry.id
+        let request = AttachmentImport(store: store, id: entry.id)
+        let invalidNames = ["dir/\u{301}test.pdf", "name\u{fffe}.pdf", "name\u{ffff}.pdf"]
+        var attempts = 0
+        let result = request.resolve("a.pdf") { alert in
+            if let input = alert.accessoryView as? NSTextField {
+                guard attempts < invalidNames.count else { return .alertSecondButtonReturn }
+                input.stringValue = invalidNames[attempts]
+                attempts += 1
+            }
+            return .alertFirstButtonReturn
+        }
+        XCTAssertEqual(attempts, invalidNames.count)
+        XCTAssertNil(result)
+    }
+
     func testSecuritySettingsPersistAndOnlyExplicitNeverDisablesIdle() throws {
         let name = "KeeLockerTests.Security.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
@@ -206,6 +301,145 @@ final class VaultStoreTests: XCTestCase {
         await store.waitForUnlock()
         XCTAssertEqual(store.items.count, count + 1)
         XCTAssertNil(store.newItemDraft)
+    }
+
+    func testAttachmentConflictCancelKeepBothAndReplaceAcrossReopen() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let copy = directory.appendingPathComponent("synthetic.kdbx")
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/review-attachments.kdbx")
+        try FileManager.default.copyItem(at: fixture, to: copy)
+        let file = directory.appendingPathComponent("a.bin")
+        let bytes = Data([1, 2, 3])
+        try bytes.write(to: file)
+        let store = VaultStore(backupDirectory: directory.appendingPathComponent("backups"))
+        store.openFile(copy)
+        store.unlock(password: "fixture-password")
+        await store.waitForUnlock()
+        defer { store.lock() }
+        let entry = try XCTUnwrap(store.items.first { $0.title == "A" })
+        let id = entry.id
+        store.inspectedEntryID = id
+        let initial = store.snapshotRevision
+        let request = AttachmentImport(store: store, id: id)
+        for response in [NSApplication.ModalResponse.alertSecondButtonReturn, .abort, .alertFirstButtonReturn] {
+            XCTAssertNil(request.resolve(file.lastPathComponent) { alert in
+                alert.accessoryView == nil ? response : .alertSecondButtonReturn
+            })
+        }
+        XCTAssertEqual(store.snapshotRevision, initial)
+        XCTAssertEqual(try Data(contentsOf: copy), try Data(contentsOf: fixture))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted(), ["a.bin", "synthetic.kdbx"])
+
+        var attempts = ["  ", "a.bin", "b.bin", "copy.bin"]
+        let both = try XCTUnwrap(request.resolve(file.lastPathComponent) { alert in
+            if let field = alert.accessoryView as? NSTextField {
+                guard !attempts.isEmpty else { XCTFail("Unexpected prompt"); return .abort }
+                if attempts.count == 4 { XCTAssertEqual(field.stringValue, "a 2.bin") }
+                field.stringValue = attempts.removeFirst()
+            }
+            return .alertFirstButtonReturn
+        })
+        XCTAssertTrue(attempts.isEmpty)
+        try await request.perform(file, as: both)
+        XCTAssertNil(store.operationFailure)
+        let original = try await store.attachment(id, name: "a.bin")
+        XCTAssertEqual(original, Data("alpha".utf8))
+        let unique = AttachmentImport(store: store, id: id)
+        let addition = try XCTUnwrap(unique.resolve("A.bin") { _ in
+            XCTFail("Unique name prompted"); return .abort
+        })
+        try await unique.perform(file, as: addition, read: { _ in Data([4]) })
+        XCTAssertNil(store.operationFailure)
+        let replacement = Data([5, 6])
+        try replacement.write(to: file)
+        let replace = AttachmentImport(store: store, id: id)
+        let confirmed = try XCTUnwrap(replace.resolve(file.lastPathComponent) { alert in
+            XCTAssertEqual(alert.buttons.map(\.title), ["Keep Both…", "Cancel", "Replace"])
+            XCTAssertTrue(alert.buttons.last?.hasDestructiveAction == true)
+            return .alertThirdButtonReturn
+        })
+        try await replace.perform(file, as: confirmed)
+        XCTAssertNil(store.operationFailure)
+        XCTAssertFalse(store.isDirty)
+        store.lock()
+        store.unlock(password: "fixture-password")
+        await store.waitForUnlock()
+        for (name, expected) in ["a.bin": replacement, "b.bin": original, "copy.bin": bytes, "A.bin": Data([4])] {
+            let data = try await store.attachment(id, name: name)
+            XCTAssertEqual(data, expected, name)
+        }
+        let history = try await store.history(id)
+        XCTAssertEqual(history.count, entry.historyCount + 3)
+    }
+
+    func testAttachmentNameUsesStoredUnicodeAndSkipsOccupiedSuggestions() throws {
+        var item = MockVault.items[0]
+        let stored = "café.txt"
+        item.attachments = [stored, "café 2.txt"].map { AttachmentMetadata(name: $0, size: 1) }
+        let store = VaultStore(items: [item])
+        store.inspectedEntryID = item.id
+        let request = AttachmentImport(store: store, id: item.id)
+        let file = "cafe\u{301}.txt"
+        let replacement = try XCTUnwrap(request.resolve(file) { _ in .alertThirdButtonReturn })
+        XCTAssertTrue(replacement.replacing)
+        XCTAssertTrue(replacement.name.utf8.elementsEqual(stored.utf8))
+        let both = try XCTUnwrap(request.resolve(file) { _ in .alertFirstButtonReturn })
+        XCTAssertFalse(both.replacing)
+        XCTAssertEqual(both.name, "café 3.txt")
+    }
+
+    func testAttachmentImportDiscardsObsoleteChoicesReadsAndErrors() async throws {
+        let repository = CappedHistoryRepository()
+        let id = repository.vault.entries[0].id
+        let file = URL(fileURLWithPath: "/synthetic/a.bin")
+        repository.vault.entries[0].attachments = [AttachmentMetadata(name: "a.bin", size: 1)]
+        let store = VaultStore()
+        store.use(repository)
+        store.unlock()
+        await store.waitForUnlock()
+        defer { store.lock() }
+        store.inspectedEntryID = id
+        let initial = store.snapshotRevision
+        store.run(.putAttachment(id, "a.bin", Data([2])))
+        await store.waitForOperation()
+        XCTAssertEqual(store.operationFailure, .invalidOperation)
+        store.operationFailure = nil
+        XCTAssertNil(AttachmentImport(store: store, id: id).resolve(file.lastPathComponent) { _ in
+            store.inspectedEntryID = nil
+            store.inspectedEntryID = id
+            return .alertThirdButtonReturn
+        })
+        func importReplacement(read: (URL) async throws -> Data) async throws {
+            let request = AttachmentImport(store: store, id: id)
+            let destination = try XCTUnwrap(request.resolve(file.lastPathComponent) { _ in .alertThirdButtonReturn })
+            try await request.perform(file, as: destination, read: read)
+        }
+        try await importReplacement { _ in
+            store.selectedItemID = nil
+            store.selectedItemID = id
+            return Data([2])
+        }
+        XCTAssertEqual(store.snapshotRevision, initial)
+        var updated: UUID?
+        try await importReplacement { _ in
+            store.run(.putAttachment(id, "a.bin", Data([3]), replacing: true))
+            await store.waitForOperation()
+            updated = store.snapshotRevision
+            return Data([4, 5])
+        }
+        XCTAssertNotEqual(updated, initial)
+        XCTAssertEqual(store.snapshotRevision, updated)
+        try await importReplacement { _ in
+            store.autoLock()
+            store.unlock()
+            await store.waitForUnlock()
+            store.inspectedEntryID = id
+            throw AttachmentImport.Failure.tooLarge
+        }
+        XCTAssertNil(store.operationFailure)
+        XCTAssertEqual(store.items.first?.attachments.first?.size, 1)
     }
 
     func testAttachmentImportRejectsOversizedSparseFiles() throws {
@@ -1898,6 +2132,176 @@ final class KdbxIntegrationTests: XCTestCase {
         XCTAssertEqual(store.state, .unlocked)
     }
 
+    func testProtectedStandardFieldsAreExcludedFromSearchAndMaskedByUnifiedPolicy() {
+        var secretEntry = VaultItem(
+            title: "SecretBankTitle",
+            username: "secret.bank.user",
+            password: "secret-bank-password",
+            website: "https://secret-bank.example.test",
+            notes: "BACKUP-CODE-918273",
+            tags: ["public-tag"],
+            customFields: [
+                CustomField(name: "SecretPIN", value: "994411", isSensitive: true),
+                CustomField(name: "PublicHint", value: "visible-hint", isSensitive: false)
+            ],
+            group: .finance,
+            iconName: "key.fill",
+            iconColor: .indigo,
+            modifiedAt: .now
+        )
+        secretEntry.protectedStandardFields = [.title, .username, .website, .notes]
+        let plainEntry = VaultItem(
+            title: "Ordinary Service",
+            username: "ordinary.user",
+            password: "ordinary-password",
+            website: "https://ordinary.example.test",
+            notes: "ordinary note",
+            tags: ["ordinary"],
+            group: .personal,
+            iconName: "key.fill",
+            iconColor: .blue,
+            modifiedAt: .now
+        )
+
+        let store = VaultStore(items: [secretEntry, plainEntry])
+        for secretQuery in ["SecretBankTitle", "secret.bank.user", "secret-bank.example.test", "BACKUP-CODE-918273", "994411"] {
+            store.searchQuery = secretQuery
+            XCTAssertTrue(store.visibleItems.isEmpty, "Protected value must not match search query: \(secretQuery)")
+        }
+        for publicQuery in ["public-tag", "visible-hint", "Finance"] {
+            store.searchQuery = publicQuery
+            XCTAssertEqual(store.visibleItems.map(\.id), [secretEntry.id])
+        }
+        store.searchQuery = "ordinary note"
+        XCTAssertEqual(store.visibleItems.map(\.id), [plainEntry.id])
+
+        XCTAssertEqual(secretEntry.displayTitle, VaultItem.protectedTitlePlaceholder)
+        XCTAssertEqual(plainEntry.displayTitle, "Ordinary Service")
+        XCTAssertEqual(secretEntry.displayedUsernameInList(concealUsernames: false), VaultItem.compactSecretMask)
+        XCTAssertEqual(plainEntry.displayedUsernameInList(concealUsernames: false), "ordinary.user")
+        XCTAssertEqual(plainEntry.displayedUsernameInList(concealUsernames: true), VaultItem.compactSecretMask)
+
+        for field in [VaultItem.StandardField.title, .username, .password, .website, .notes] {
+            XCTAssertTrue(secretEntry.isStandardFieldProtected(field))
+            XCTAssertTrue(secretEntry.canRevealOrCopy(field))
+            XCTAssertEqual(secretEntry.displayedValue(for: field, revealed: false), VaultItem.secretMask)
+        }
+        XCTAssertEqual(secretEntry.displayedValue(for: .title, revealed: true), "SecretBankTitle")
+        XCTAssertEqual(secretEntry.displayedValue(for: .username, revealed: true), "secret.bank.user")
+        XCTAssertEqual(secretEntry.displayedValue(for: .password, revealed: true), "secret-bank-password")
+        XCTAssertEqual(secretEntry.displayedValue(for: .website, revealed: true), "https://secret-bank.example.test")
+        XCTAssertEqual(secretEntry.displayedValue(for: .notes, revealed: true), "BACKUP-CODE-918273")
+
+        XCTAssertTrue(plainEntry.isStandardFieldProtected(.password))
+        XCTAssertEqual(plainEntry.displayedValue(for: .password, revealed: false), VaultItem.secretMask)
+        XCTAssertEqual(plainEntry.displayedValue(for: .notes, revealed: false), "ordinary note")
+
+        let sensitiveCustom = secretEntry.customFields[0]
+        XCTAssertEqual(secretEntry.displayedValue(for: sensitiveCustom, revealed: false), VaultItem.secretMask)
+        XCTAssertEqual(secretEntry.displayedValue(for: sensitiveCustom, revealed: true), "994411")
+        XCTAssertTrue(secretEntry.canRevealOrCopy(sensitiveCustom))
+
+        var redactedSnapshot = secretEntry
+        redactedSnapshot.title = ""
+        redactedSnapshot.username = ""
+        redactedSnapshot.password = ""
+        redactedSnapshot.website = ""
+        redactedSnapshot.notes = ""
+        redactedSnapshot.customFields[0].value = ""
+        redactedSnapshot.isRedacted = true
+        XCTAssertEqual(redactedSnapshot.displayTitle, VaultItem.protectedTitlePlaceholder)
+        XCTAssertEqual(redactedSnapshot.displayedUsernameInList(concealUsernames: false), VaultItem.compactSecretMask)
+        for field in [VaultItem.StandardField.title, .username, .password, .website, .notes] {
+            XCTAssertTrue(redactedSnapshot.isStandardFieldRedacted(field))
+            XCTAssertFalse(redactedSnapshot.canRevealOrCopy(field))
+            XCTAssertEqual(redactedSnapshot.displayedValue(for: field, revealed: true), VaultItem.secretMask)
+        }
+        XCTAssertFalse(redactedSnapshot.canRevealOrCopy(redactedSnapshot.customFields[0]))
+        XCTAssertEqual(redactedSnapshot.displayedValue(for: redactedSnapshot.customFields[0], revealed: true), VaultItem.secretMask)
+    }
+
+    func testRevealStateResetsOnExternalUpdateAndPreservesOnOTPRefresh() async throws {
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".kdbx")
+        try FileManager.default.copyItem(at: fixture(), to: copy)
+        defer {
+            try? FileManager.default.removeItem(at: copy)
+            try? FileManager.default.removeItem(atPath: copy.path + ".bak")
+        }
+
+        let store = VaultStore()
+        store.openFile(copy)
+        store.unlock(password: "fixture-password")
+        await store.waitForUnlock()
+        let selected = try XCTUnwrap(store.items.first)
+        store.selectedItemID = selected.id
+        await store.waitForSelection()
+        let initialEntry = try XCTUnwrap(store.selectedEntry)
+        let initialRevision = store.snapshotRevision
+
+        var revealState = ItemRevealState()
+        revealState.toggle(
+            .standard(.notes),
+            revision: initialRevision,
+            contentVersion: initialEntry.secretContentVersion
+        )
+        XCTAssertTrue(
+            revealState.isRevealed(
+                .standard(.notes),
+                revision: initialRevision,
+                contentVersion: initialEntry.secretContentVersion
+            )
+        )
+
+        var otpTickEntry = initialEntry
+        otpTickEntry.oneTimePassword = OneTimePassword(code: "999 888", period: 30)
+        XCTAssertTrue(
+            revealState.isRevealed(
+                .standard(.notes),
+                revision: initialRevision,
+                contentVersion: otpTickEntry.secretContentVersion
+            ),
+            "Periodic OTP code updates must not collapse currently revealed fields"
+        )
+
+        let external = RustVaultRepository(url: copy)
+        _ = try await external.load(password: "fixture-password", keyFile: nil)
+        var updated = try await external.entry(initialEntry.id)
+        updated.notes = "EXTERNAL-BACKUP-CODE-777"
+        _ = try await external.execute(.updateEntry(updated))
+        external.lock()
+
+        store.refreshFromDisk()
+        await store.waitForRefresh()
+        let refreshed = try XCTUnwrap(store.selectedEntry)
+        XCTAssertEqual(refreshed.id, initialEntry.id)
+        XCTAssertEqual(refreshed.notes, "EXTERNAL-BACKUP-CODE-777")
+        XCTAssertNotEqual(store.snapshotRevision, initialRevision)
+        XCTAssertFalse(
+            revealState.isRevealed(
+                .standard(.notes),
+                revision: store.snapshotRevision,
+                contentVersion: refreshed.secretContentVersion
+            ),
+            "External updates must hide newly loaded secrets until revealed again"
+        )
+
+        var standaloneState = ItemRevealState()
+        standaloneState.toggle(
+            .standard(.notes),
+            revision: nil,
+            contentVersion: initialEntry.secretContentVersion
+        )
+        XCTAssertFalse(
+            standaloneState.isRevealed(
+                .standard(.notes),
+                revision: nil,
+                contentVersion: refreshed.secretContentVersion
+            ),
+            "Updated entry content must reset reveal state even without a snapshot revision"
+        )
+        store.lock()
+    }
+
     func testAutosaveConflictKeepsEditInMemoryAndAllowsSaveAs() async throws {
         let suite = "KeeLockerTests.\(UUID().uuidString)"
         let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -2481,7 +2885,7 @@ private final class CappedHistoryRepository: VaultRepository {
 
     func load(password: String, keyFile: URL?) async throws -> Vault { vault }
     func execute(_ command: VaultCommand) async throws -> VaultCommandResult {
-        guard case .putAttachment(_, let name, let data) = command else { throw VaultFailure.invalidOperation }
+        guard case .putAttachment(_, let name, let data, _) = command else { throw VaultFailure.invalidOperation }
         version = vault.entries[0]
         vault.entries[0].attachments = [AttachmentMetadata(name: name, size: UInt64(data.count))]
         return VaultCommandResult(vault: vault)
